@@ -1,0 +1,46 @@
+# 编译产物
+.pio/
+build/
+__pycache__/
+*.pyc
+.DS_Store
+
+# 密码：自己从 wifi_secrets.example.h 复制一份填
+bringup/ams_test/src/wifi_secrets.h
+
+# 能重新生成的大文件（字库二进制、效果图原始像素）
+bringup/ams_test/data/fonts.bin
+bringup/design/gallery_fonts.bin
+bringup/design/out/*.rgb
+bringup/design/covers/
+
+# 第三方资料：只放链接（见 README）
+bringup/waveshare_demo/
+bringup/datasheets/
+bringup/fonts/*.otf
+
+# 场馆照片不公开
+bringup/design/venue/
+
+# 别的项目的数据，不在这个仓库
+thecrag_china_*
+cn_outdoor/
+_raw_backup/
+_cleaning_report.json
+download_topo_images.py
+
+# 本机工具配置
+.claude/
+
+# 外壳旧版：本地留着，不进仓库（现在用的是 6-V7-打印两件式、7-V7-木框版、8-传感器盒）
+enclosure/0-总装图.pdf
+enclosure/效果图-木框.png
+enclosure/1-木框/
+enclosure/2-背板/
+enclosure/3-垫圈/
+enclosure/4-试打印/
+enclosure/5-V6-背胶磁吸/
+enclosure/旧版-屏从正面粘/
+enclosure/src/v6.py
+enclosure/src/spacer.py
+enclosure/src/variants.py

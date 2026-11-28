@@ -1,0 +1,8 @@
+# 屏 2 用的分区表：两个 3 MB 程序槽（以后远程更新用），约 9.9 MB 放中文字库（两个字号），单独写一次，改程序不用重写字库。
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x5000
+otadata,  data, ota,      0xe000,   0x2000
+app0,     app,  ota_0,    0x10000,  0x300000
+app1,     app,  ota_1,    0x310000, 0x300000
+font,     data, 0x40,     0x610000, 0x9E0000
+coredump, data, coredump, 0xFF0000, 0x10000
