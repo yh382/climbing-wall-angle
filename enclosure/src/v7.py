@@ -12,6 +12,7 @@ R_OP = 70.64/2+4.0                  # 开口 Ø78.64：露黑边 4 mm
 BEVD, BEVW = 2.2, 2.2               # 斜口 45°
 LIPT = 3.0                          # 压边厚（斜口 2.2 + 直边 0.8），和用户选的 45° 那版一样
 SK_IN, SK_END = 53.6, 14.8          # 裙边内半径（离后座 0.3），裙边到 z=14.8（比后座背面短 0.2，靠后座贴底座）
+BZLIP = 48.4                        # 前圈内唇内半径：套住凸出的玻璃（玻璃 47.93，单边 0.5），定位+挡黑边（2026-11-29：后座正面做平后，定位改由前圈内唇承担）
 # ---- 玻璃和背胶 ----
 GAP = 0.4                           # 玻璃正面离压边 0.4：背胶厚 0–0.7 都不会被压边顶到
 TAPE = 0.3                          # 屏自带背胶厚度（未量）
@@ -55,6 +56,7 @@ def bezel():
     e = .5; f = prism(circle((0, 0), R_O), CHF, SK_END); boo(f, frus((0, 0), R_O-CHF, R_O, 0, CHF), 'UNION')
     boo(f, lathe([(R_OP+BEVW*(1+e/BEVD), -e), (R_OP, BEVD), (R_OP, LIPT+.1)]))
     boo(f, prism(circle((0, 0), SK_IN), LIPT, SK_END+e))
+    w = prism(circle((0, 0), BZLIP+.8), LIPT, SEAT-.1); boo(w, prism(circle((0, 0), BZLIP), LIPT-e, SEAT)); boo(f, w, 'UNION')   # 内唇：套住凸出的玻璃，定位+挡黑边
     for a in LUG_A:
         boo(f, prism(sector(a+TURN7/2, TURN7/2+LUG_W+ANG_CLR, SK_IN-.5, GR_OUT), GR_Z0, GR_Z1))      # 横槽
         boo(f, prism(sector(a+TURN7, LUG_W+ANG_CLR, SK_IN-.5, GR_OUT), GR_Z0, SK_END+e))               # 进口
@@ -62,8 +64,9 @@ def bezel():
     boo(f, prism(slot_poly(SLW), SLZ, SK_END+e))
     f.name = 'bezel'; return f
 def body(wood=False):   # wood=True：木框版用，去掉卡扣凸块，前沿开磁铁坑
-    e = .5; b = prism(circle((0, 0), B_R), LIPT, B_T)
-    boo(b, prism(circle((0, 0), RIM_IN), LIPT-e, SEAT))
+    e = .5
+    if wood: b = prism(circle((0, 0), B_R), LIPT, B_T); boo(b, prism(circle((0, 0), RIM_IN), LIPT-e, SEAT))   # 木框版：留围玻璃前沿（木圈不定位玻璃）
+    else: b = prism(circle((0, 0), B_R), SEAT, B_T)                                                           # 打印版：正面做平，玻璃凸出、定位交给前圈内唇；朝下打印无悬空、无支撑
     boo(b, prism(circle((0, 0), HOLE_R), SEAT-.2, B_T+e))
     n = prism(rect(-NOTCH_X, NOTCH_X, -60, -10), SEAT-.2, B_T+e); boo(n, prism(circle((0, 0), NOTCH_R), SEAT-1, B_T+1), 'INTERSECT'); boo(b, n)
     cm, cn = cavity_parts(); cav = prism(cm+[cn], CAV_Z, B_T+e)
