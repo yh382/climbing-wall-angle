@@ -11,7 +11,7 @@ R_O = 56.0; CHF = 1.0               # 外径 112，正面外倒角 1
 R_OP = 70.64/2+4.0                  # 开口 Ø78.64：露黑边 4 mm
 BEVD, BEVW = 2.2, 2.2               # 斜口 45°
 LIPT = 3.0                          # 压边厚（斜口 2.2 + 直边 0.8），和用户选的 45° 那版一样
-SK_IN, SK_END = 53.5, 14.8          # 裙边内半径（壁厚 2.5），裙边到 z=14.8（比后座背面短 0.2，靠后座贴底座）
+SK_IN, SK_END = 53.6, 14.8          # 裙边内半径（离后座 0.3），裙边到 z=14.8（比后座背面短 0.2，靠后座贴底座）
 # ---- 玻璃和背胶 ----
 GAP = 0.4                           # 玻璃正面离压边 0.4：背胶厚 0–0.7 都不会被压边顶到
 TAPE = 0.3                          # 屏自带背胶厚度（未量）
@@ -29,10 +29,11 @@ OPEN_A0, OPEN_A1, OPEN_Z = -86.0, -30.0, 6.0   # 后座右下角整段墙去掉�
 BREC_W, BREC_D = 12.0, 1.5          # 底座正面在插头后面挖浅坑：±12°、深 1.5（厚插头不顶底座）
 # ---- 卡扣 ----
 LUG_A, LUG_W = [90, 210, 340], 5.0  # 后座外侧 3 个凸块：中心角、半角宽（右下那个从 330 挪到 340，给充电口让位）
-LUG_Z0, LUG_Z1, LUG_OUT = 11.0, 13.0, 54.4
+LUG_Z0, LUG_Z1, LUG_OUT = 11.0, 13.0, 54.3
 TURN7 = 20.0                        # 从正面看顺时针拧 20° 锁住（背面看角度增加）
-GR_Z0, GR_Z1, GR_OUT = 10.85, 13.05, 54.6   # 前圈里的槽：前壁、后壁（受力面，离凸块 0.05）、外半径
-BUMP_DA, BUMP_H = 6.0, 0.15         # 槽后壁上的小凸点：锁到位前要“咔”地越过（压进 0.1）
+GR_Z0, GR_Z1, GR_OUT = 10.7, 13.3, 54.7     # 前圈里的槽：前后各离凸块 0.3、槽底离凸块顶 0.4（2026-11-29：原来 0.05/0.2，FDM 打出来拧不动）
+BUMP_DA, BUMP_H = 6.0, 0.4          # 槽后壁上的小凸点：伸出 0.4，比凸块后面多压进 0.1，锁到位前“咔”地越过
+ANG_CLR = 0.8                       # 进口和横槽比凸块每边宽 0.8°（约 0.75 mm）
 # ---- 磁铁、底座 ----
 MAG_D, MAG_H, MAG_RR = 5.0, 2.0, 48.5
 MAG_A = [45, 135, 250, 355]; PADW = {45: 6, 135: 6, 250: 4.5, 355: 4.5}; PAD_IN, PAD_Z = 44.0, 10.0   # 290 那颗挪到 355：原来正挡在充电线去出线槽的路上。排线最深到 9.6
@@ -55,9 +56,9 @@ def bezel():
     boo(f, lathe([(R_OP+BEVW*(1+e/BEVD), -e), (R_OP, BEVD), (R_OP, LIPT+.1)]))
     boo(f, prism(circle((0, 0), SK_IN), LIPT, SK_END+e))
     for a in LUG_A:
-        boo(f, prism(sector(a+TURN7/2, TURN7/2+LUG_W+.5, SK_IN-.5, GR_OUT), GR_Z0, GR_Z1))           # 横槽
-        boo(f, prism(sector(a+TURN7, LUG_W+.5, SK_IN-.5, GR_OUT), GR_Z0, SK_END+e))                    # 进口
-        boo(f, prism(sector(a+LUG_W+BUMP_DA*.0+1.0, .7, SK_IN+.05, GR_OUT+.2), GR_Z1-BUMP_H, GR_Z1+.3), 'UNION')   # 小凸点
+        boo(f, prism(sector(a+TURN7/2, TURN7/2+LUG_W+ANG_CLR, SK_IN-.5, GR_OUT), GR_Z0, GR_Z1))      # 横槽
+        boo(f, prism(sector(a+TURN7, LUG_W+ANG_CLR, SK_IN-.5, GR_OUT), GR_Z0, SK_END+e))               # 进口
+        boo(f, prism(sector(a+LUG_W+1.0, .7, SK_IN+.05, GR_OUT+.2), GR_Z1-BUMP_H, GR_Z1+.3), 'UNION')   # 小凸点
     boo(f, prism(slot_poly(SLW), SLZ, SK_END+e))
     f.name = 'bezel'; return f
 def body(wood=False):   # wood=True：木框版用，去掉卡扣凸块，前沿开磁铁坑
