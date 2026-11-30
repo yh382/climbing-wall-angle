@@ -246,6 +246,13 @@ static void board(const std::string& out, const ast::Fonts& AF) {
   go("S8", [&](Img&, ImgCv& cv) { sv::zero(cv, AF, "SPRAY WALL", nullptr, true, 4.9f, 0, false); });     // 还没归零：显示 4.9°
   go("S14", [&](Img&, ImgCv& cv) { sv::screenRules(cv, AF, 30, 15, true, 7, 24); });
   go("S14b", [&](Img&, ImgCv& cv) { sv::screenRules(cv, AF, 60, 0, false, 7, 24); });
+  {
+    static const float one[] = {0}, two[] = {0, 20}, three[] = {0, 20, 45};
+    go("C1", [&](Img&, ImgCv& cv) { sv::calib(cv, AF, "K BOARD", "T BOARD", true, false, 19.5f, 20, one, 1, nullptr, false, false); });
+    go("C2", [&](Img&, ImgCv& cv) { sv::calib(cv, AF, "K BOARD", "T BOARD", true, false, 20.0f, 20, two, 2, nullptr, false, true); });
+    go("C3", [&](Img&, ImgCv& cv) { sv::calib(cv, AF, "K BOARD", "T BOARD", true, false, 31.2f, 40, two, 2, "对不上：角度选错了？", true, false); });
+    go("C4", [&](Img&, ImgCv& cv) { sv::calib(cv, AF, "SPRAY WALL", nullptr, true, true, 37.8f, 45, three, 3, nullptr, false, false); });
+  }
   go("S8b", [&](Img&, ImgCv& cv) { sv::zero(cv, AF, "SPRAY WALL", nullptr, true, 0.0f, 4.9f, true); });   // 刚点完：0.0°、按钮“已设好”
   go("S8d", [&](Img&, ImgCv& cv) { sv::zero(cv, AF, "K BOARD", "T BOARD", true, 0.3f, 2.1f, false); });   // 屏 1：点墙名换 K / T
   go("S8c", [&](Img&, ImgCv& cv) { sv::zero(cv, AF, "SPRAY WALL", nullptr, true, 0.1f, 4.9f, false); });  // 过 2 秒：按钮恢复，下面写清楚

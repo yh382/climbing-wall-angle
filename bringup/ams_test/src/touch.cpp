@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include "TCA9554PWR.h"
+#include "logtee.h"   // 日志同时从 USB 口和 UART 口出（要放在所有 include 后面）
 
 namespace touch {
 

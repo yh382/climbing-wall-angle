@@ -7,7 +7,7 @@
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("失败：" __VA_ARGS__); printf("\n"); ++fails; } } while (0)
 
-struct Result { int starts = 0, stops = 0; double firstStart = -1, lastStop = -1; };
+struct Result { int starts = 0, stops = 0, earlies = 0, cancels = 0; double firstStart = -1, lastStop = -1, firstEarly = -1, earlyAt = -1, maxFlash = 0; };
 // truth(t 秒) → 角度；跑 secs 秒
 static Result run(std::function<double(double)> truth, double secs, unsigned seed = 1) {
   srand(seed);
@@ -22,6 +22,8 @@ static Result run(std::function<double(double)> truth, double secs, unsigned see
     f += k * (avg / 5 - f);
     int e = m.add((float)f, (uint32_t)(t * 1000) + 5000);
     if (e == 1) { ++r.starts; if (r.firstStart < 0) r.firstStart = t; }
+    if (e == 2) { ++r.earlies; r.earlyAt = t; if (r.firstEarly < 0) r.firstEarly = t; }
+    if (e == -2) { ++r.cancels; if (t - r.earlyAt > r.maxFlash) r.maxFlash = t - r.earlyAt; }
     if (e == -1) { ++r.stops; r.lastStop = t; }
   }
   return r;
@@ -54,7 +56,8 @@ int main() {
     CHECK(r2.starts == 0, "压弯 2° 加晃动被当成在调（%d 次）", r2.starts);
   }
   {   // 随机：压弯 0.5–3°（正反都有），0–1 秒压下去，挂 2–8 秒，同时 1–5 Hz 晃 ±0–1°（真墙被人压弯一般不到 1–2°）；200 组 × 1 分钟
-    int bad = 0;
+    int bad = 0, flashes = 0;
+    double worstFlash = 0;
     srand(7);
     for (int n = 0; n < 200; ++n) {
       double D = (0.5 + 2.5 * (rand() % 1000) / 1000.0) * (rand() & 1 ? 1 : -1), up = 1.0 * (rand() % 1000) / 1000.0,
@@ -63,25 +66,32 @@ int main() {
         double p = fmod(t, hold + 6), x = p < 2 ? 0 : p < 2 + up ? (p - 2) / (up > 0 ? up : 1) : p < 2 + up + hold ? 1 : 0;
         return 30 + D * x + A * sin(2 * M_PI * fq * t);
       }, 60, n + 11);
+      flashes += r.cancels;
+      if (r.maxFlash > worstFlash) worstFlash = r.maxFlash;
       if (r.starts) { ++bad; if (bad <= 3) printf("  误判：压弯 %.1f°，%.1f 秒压下去，晃 %.1f Hz ±%.1f°\n", D, up, fq, A); }
     }
     CHECK(bad == 0, "随机压弯 200 组里误判 %d 组", bad);
+    printf("  随机压弯 200 组（每组 1 分钟，反复压）：先亮又取消共 %d 次，最长亮 %.1f 秒\n", flashes, worstFlash);
+    CHECK(worstFlash <= 6.0, "压弯时先亮最长 %.1f 秒（> 6 秒）", worstFlash);
   }
   {   // 慢慢漂：0.05°/秒，10 分钟漂 30°
     Result r = run([](double t) { return 10 + 0.05 * t; }, 600);
     CHECK(r.starts == 0, "慢漂被当成在调（%d 次）", r.starts);
   }
   {   // 真的在调：各种速度，20° → 40°，第 10 秒开始
-    double vs[] = {0.5, 1, 3};
-    double limit[] = {6, 4, 3};
-    for (int i = 0; i < 3; ++i) {
+    double vs[] = {0.15, 0.27, 0.5, 1, 3};      // spray wall 实测约 0.27°/秒
+    double limit[] = {14, 8, 6, 5, 4};
+    for (int i = 0; i < 5; ++i) {
       double v = vs[i];
       Result r = run([&](double t) { return ramp(t, 10, 20, 40, v); }, 10 + 20 / v + 15);
       double end = 10 + 20 / v;
       CHECK(r.starts == 1 && r.firstStart - 10 <= limit[i], "%.1f°/秒：开始 %d 次，第一次在开动后 %.1f 秒（要 ≤ %.0f 秒）", v, r.starts,
             r.firstStart - 10, limit[i]);
-      CHECK(r.stops == 1 && r.lastStop > end && r.lastStop - end < 5, "%.1f°/秒：停下 %d 次，停后 %.1f 秒才判停", v, r.stops, r.lastStop - end);
-      printf("  %.1f°/秒：开动后 %.1f 秒判为在调，停后 %.1f 秒判停\n", v, r.firstStart - 10, r.lastStop - end);
+      CHECK(r.stops == 1 && r.lastStop > end && r.lastStop - end < 8, "%.1f°/秒：停下 %d 次，停后 %.1f 秒才判停", v, r.stops, r.lastStop - end);
+      printf("  %.2f°/秒：开动后 %.1f 秒先亮，%.1f 秒确认，停后 %.1f 秒判停\n", v, r.firstEarly - 10, r.firstStart - 10, r.lastStop - end);
+      double early = r.firstEarly >= 0 ? r.firstEarly : r.firstStart;
+      CHECK(early - 10 <= (v < 0.2 ? 5.5 : v < 0.4 ? 3.5 : 2.5), "%.2f°/秒：开动后 %.1f 秒才亮（太慢）", v, early - 10);
+      CHECK(r.cancels == 0, "%.2f°/秒：真的在调却取消了 %d 次（画面会闪）", v, r.cancels);
     }
     // 调的时候有人在晃：1°/秒 + 3 Hz ±2°
     Result r = run([](double t) { return ramp(t, 10, 20, 40, 1) + 2 * sin(2 * M_PI * 3 * t); }, 50);

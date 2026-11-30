@@ -1,6 +1,7 @@
 // 来自 waveshare_demo/Arduino/examples/LVGL_Arduino/TCA9554PWR.cpp，未改初始化序列和时序
 // 改动：printf -> Serial.printf（例程 printf 走 UART0，这块板只插 USB 看不见）；代码逻辑未改。
 #include "TCA9554PWR.h"
+#include "logtee.h"   // 日志同时从 USB 口和 UART 口出（要放在所有 include 后面）
 
 /*****************************************************  Operation register REG   ****************************************************/   
 uint8_t I2C_Read_EXIO(uint8_t REG)                             // Read the value of the TCA9554PWR register REG

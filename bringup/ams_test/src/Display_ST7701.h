@@ -46,7 +46,10 @@
 #define ESP_PANEL_LCD_RGB_DATA_WIDTH              (16)
 #define ESP_PANEL_LCD_RGB_PIXEL_BITS              (16)    // 24 | 16
 #define ESP_PANEL_LCD_RGB_FRAME_BUF_NUM           (2)     // 1/2/3   ams_test 改：例程是 1；改 2 做双缓冲，动画不撕裂。初始化序列和时序没动
-#define ESP_PANEL_LCD_RGB_BOUNCE_BUF_SIZE         (20 * ESP_PANEL_LCD_HEIGHT)   /* ams_test 改：例程 10 行，加到 20 行，中断次数减半 */     // Bounce buffer size in bytes. This function is used to avoid screen drift.
+#ifndef LCD_BB_LINES
+#define LCD_BB_LINES 20   // 弹跳缓冲行数（要能整除 480）；屏 1 在 platformio.ini 里单独加大
+#endif
+#define ESP_PANEL_LCD_RGB_BOUNCE_BUF_SIZE         (LCD_BB_LINES * ESP_PANEL_LCD_HEIGHT)   /* ams_test 改：例程 10 行，加到 20 行，中断次数减半 */     // Bounce buffer size in bytes. This function is used to avoid screen drift.
                                                           // To enable the bounce buffer, set it to a non-zero value. Typically set to `ESP_PANEL_LCD_WIDTH * 10`
                                                           // The size of the Bounce Buffer must satisfy `width_of_lcd * height_of_lcd = size_of_buffer * N`,
                                                           // where N is an even number.

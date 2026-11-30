@@ -79,7 +79,7 @@ template <class Cv> void signal(Cv& cv, float x, float y, int bars, Col c) {
 // ---------- 主菜单：六个图标一圈 ----------
 static const float RING_R = 160, RING_HIT = 56;
 static const Page RING_PAGES[6] = {Brightness, Wifi, Phones, Zero, ScreenRules, Styles};
-static const char* const RING_NAMES[6] = {"亮度", "Wi‑Fi", "手机", "归零", "亮屏", "风格"};
+static const char* const RING_NAMES[6] = {"亮度", "Wi‑Fi", "手机", "校准", "亮屏", "风格"};
 inline void ringPos(int k, float& x, float& y) {
   float t = (k * 60) * ast::PI_F / 180;
   x = 240 + RING_R * sinf(t);
@@ -159,7 +159,8 @@ void brightness(Cv& cv, const ast::Fonts& F, int which, float v) {
 static const float WF_BTN_X0 = 168, WF_BTN_X1 = 312, WF_BTN_Y = 372;
 inline bool wifiChangeHit(int x, int y) { return x > WF_BTN_X0 - 30 && x < WF_BTN_X1 + 30 && fabsf(y - WF_BTN_Y) < 34; }
 template <class Cv>
-void wifi(Cv& cv, const ast::Fonts& F, const std::string& ssid, bool connected, int bars, const std::string& ip) {
+void wifi(Cv& cv, const ast::Fonts& F, const std::string& ssid, bool connected, int bars, const std::string& ip,
+          const std::string& status = "没连上") {   // 没连上时 ssid 是存着的网络名，status 写现在在干什么
   title(cv, F, "Wi‑Fi");
   if (connected) {
     ast::label(cv, *F.t42, F, ssid, 230, 220, gray(0.97f));
@@ -168,7 +169,7 @@ void wifi(Cv& cv, const ast::Fonts& F, const std::string& ssid, bool connected, 
     ast::label(cv, *F.l24, F, ip, 240, 290, gray(0.4f), 1, 1);
   } else {
     ast::label(cv, *F.t42, F, ssid.empty() ? "没有设置" : ssid, 240, 220, gray(0.75f));
-    ast::label(cv, *F.l24, F, "没连上", 240, 258, gray(0.5f));
+    ast::label(cv, *F.l24, F, status, 240, 258, gray(0.5f));
   }
   button(cv, F, WF_BTN_X0, WF_BTN_X1, WF_BTN_Y, "换 Wi‑Fi");
   back(cv);
@@ -177,7 +178,8 @@ void wifi(Cv& cv, const ast::Fonts& F, const std::string& ssid, bool connected, 
 // 换 Wi‑Fi：二维码 + 步骤；连的过程和结果也在这页显示
 // state：1 扫描中 2 等手机 3 正在连 4 连上了 5 没连上（和 wifisetup::State 一样）
 template <class Cv>
-void wifiSetup(Cv& cv, const ast::Fonts& F, int state, const uint8_t* bits, int n, const std::string& target) {
+void wifiSetup(Cv& cv, const ast::Fonts& F, int state, const uint8_t* bits, int n, const std::string& target,
+               const char* failHint = "密码可能不对，在手机上再试一次") {
   if (state == 2 || state == 5) {
     if (n > 0) {   // 二维码：米色底、留白边
       int m = 190 / (n + 4), size = m * (n + 4), x0 = 240 - size / 2, y0 = 70;
@@ -190,7 +192,7 @@ void wifiSetup(Cv& cv, const ast::Fonts& F, int state, const uint8_t* bits, int 
     }
     if (state == 5) {
       ast::label(cv, *F.t34, F, "没连上 " + target, 240, 318, AMBER);
-      ast::label(cv, *F.l24, F, "密码可能不对，在手机上再试一次", 240, 352, gray(0.6f));
+      ast::label(cv, *F.l24, F, failHint, 240, 352, gray(0.6f));
     } else {
       ast::label(cv, *F.t34, F, "用 iPhone 相机扫码", 240, 318, gray(0.9f));
       ast::label(cv, *F.l24, F, "会弹出一个网页：选 Wi‑Fi、输密码", 240, 352, gray(0.55f));
@@ -294,6 +296,63 @@ void zero(Cv& cv, const ast::Fonts& F, const char* name, const char* other, bool
   back(cv);
 }
 
+// ---------- 角度校准：墙停在一个已知角度时，记一个“读数 = 墙上的角度”的点（calib.h） ----------
+// 中间大数字是现在算出来的角度；“墙上是 [−] 20° [+]”选墙上显示的角度；点“记下”。屏 1 点墙名换 K / T。
+static const float CB_PM_Y = 318, CB_M_X = 176, CB_P_X = 304, CB_BTN_Y = 382;
+static const float CB_REC_X0 = 152, CB_REC_X1 = 224, CB_CLR_X0 = 302, CB_CLR_X1 = 336;   // 胶囊两头各再出去 26
+inline bool calibNameHit(int x, int y) { return x > 90 && y > 128 && y < 176; }
+inline int calibStepHit(int x, int y) {   // -1 减，+1 加，0 没点到
+  if (hypotf(x - CB_M_X, y - (CB_PM_Y - 14)) < 32) return -1;
+  if (hypotf(x - CB_P_X, y - (CB_PM_Y - 14)) < 32) return 1;
+  return 0;
+}
+inline bool calibRecordHit(int x, int y) { return x > CB_REC_X0 - 20 && x < CB_REC_X1 + 10 && fabsf(y - CB_BTN_Y) < 32; }
+inline bool calibClearHit(int x, int y) { return x > CB_CLR_X0 - 10 && x < CB_CLR_X1 + 20 && fabsf(y - CB_BTN_Y) < 32; }
+// pts / npts：已经记下的墙上角度；msg：一行提示（nullptr 就显示已记的点）；warn：提示用橙色
+template <class Cv>
+void calib(Cv& cv, const ast::Fonts& F, const char* name, const char* other, bool hasSensor, bool moving, float angle, int target,
+           const float* pts, int npts, const char* msg, bool warn, bool justSet, bool clearArmed = false) {
+  title(cv, F, "角度校准");
+  std::string head = std::string(name) + (other ? std::string(" · 点这行换 ") + other[0] : "");
+  ast::label(cv, *F.l24, F, head, 240, 158, other ? AMBER : gray(0.5f), 1, 1);
+  if (hasSensor) {
+    char b[16];
+    if (fabsf(angle) < 0.05f) angle = 0;
+    snprintf(b, sizeof b, "%.1f\xC2\xB0", angle);
+    ast::label(cv, *F.d96, F, b, 240, 268, moving ? gray(0.55f) : gray(0.97f), 1, 0, true);
+  } else {
+    ast::label(cv, *F.t42, F, "还没接传感器", 240, 250, gray(0.5f));
+  }
+  // 墙上是 [−] 20° [+]
+  ast::label(cv, *F.l24, F, "墙上是", 112, (int)CB_PM_Y - 4, gray(0.6f));
+  auto pm = [&](float x, float y, bool plus) {
+    ast::arc(cv, x, y, 19, 0, 359.9f, 1.3f, gray(0.5f));
+    ast::capsule(cv, x - 8, y, x + 8, y, 1.6f, gray(0.85f));
+    if (plus) ast::capsule(cv, x, y - 8, x, y + 8, 1.6f, gray(0.85f));
+  };
+  pm(CB_M_X, CB_PM_Y - 14, false);
+  pm(CB_P_X, CB_PM_Y - 14, true);
+  char t[12];
+  snprintf(t, sizeof t, "%d\xC2\xB0", target);
+  ast::label(cv, *F.t42, F, t, 240, (int)CB_PM_Y, AMBER, 1, 0, true);
+  // 记下 / 清空
+  bool can = hasSensor && !moving && !justSet;
+  button(cv, F, CB_REC_X0, CB_REC_X1, CB_BTN_Y, justSet ? "记下了" : "记下", can);
+  ast::capsule(cv, CB_CLR_X0, CB_BTN_Y, CB_CLR_X1, CB_BTN_Y, 26, clearArmed ? AMBER : gray(0.16f), clearArmed ? 0.95f : 1);
+  ast::label(cv, *F.t34, F, clearArmed ? "确定" : "清空", (CB_CLR_X0 + CB_CLR_X1) / 2, (int)CB_BTN_Y + 12, clearArmed ? BLACK : gray(0.75f));
+  // 最下面一行：提示，或者已记的点
+  std::string foot;
+  if (msg) foot = msg;
+  else if (moving) foot = "墙在动，停稳再记";
+  else if (!npts) foot = "还没校准：先放到 0°，记一个点";
+  else {
+    foot = "已记";
+    for (int i = 0; i < npts; ++i) { char b[12]; snprintf(b, sizeof b, " %g\xC2\xB0", pts[i]); foot += b; }
+  }
+  ast::label(cv, *F.l24, F, foot, 240, 432, (msg && warn) || moving ? AMBER : gray(0.45f));
+  back(cv);
+}
+
 // ---------- 闲时时钟 ----------
 static const float CK_SW_X = 344, CK_SW_Y = 169, CK_PM_XL = 150, CK_PM_XR = 330;   // 加减按钮贴着数字，左边留给返回
 static const float CK_ROW_Y[2] = {266, 356};
@@ -356,7 +415,7 @@ inline int nextStep(const int (&steps)[N], int cur) {
 }
 // pauseSec / angleSec：0 = 一直亮；clockOn + 时段
 template <class Cv>
-void screenRules(Cv& cv, const ast::Fonts& F, int pauseSec, int angleSec, bool clockOn, int fromHour, int toHour) {
+void screenRules(Cv& cv, const ast::Fonts& F, int pauseSec, int angleSec, bool clockOn, int fromHour, int toHour, bool timeOk = true) {
   title(cv, F, "亮屏");
   auto secs = [](int s) { char b[16]; if (s <= 0) snprintf(b, sizeof b, "一直亮"); else if (s < 60) snprintf(b, sizeof b, "%d 秒", s); else snprintf(b, sizeof b, "%d 分钟", s / 60); return std::string(b); };
   const char* what[3] = {"暂停放歌后", "墙停下后", "没放歌时"};
@@ -371,7 +430,8 @@ void screenRules(Cv& cv, const ast::Fonts& F, int pauseSec, int angleSec, bool c
   if (clockOn) {   // 时钟只在这个时段显示，其余时间黑屏（点第三行进去改时段）
     char b[48];
     snprintf(b, sizeof b, "%02d:00–%02d:00 显示，其余时间黑屏", fromHour, toHour);
-    ast::label(cv, *F.l24, F, b, 240, (int)SR_Y[2] + 52, gray(0.5f));
+    if (!timeOk) snprintf(b, sizeof b, "还不知道时间：连上 Wi‑Fi 才亮");   // 时间要从网上对，没网时钟就一直黑着
+    ast::label(cv, *F.l24, F, b, 240, (int)SR_Y[2] + 52, timeOk ? gray(0.5f) : AMBER);
   }
   ast::label(cv, *F.l24, F, "点一行改", 240, 438, gray(0.35f));
   back(cv);

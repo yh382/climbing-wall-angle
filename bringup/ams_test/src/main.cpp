@@ -30,6 +30,7 @@
 #include "settings_view.h"
 #include "link.h"
 #include "move_detect.h"
+#include "calib.h"
 #include "board.h"
 #include "wifi_setup.h"
 #include "ble_hid.h"
@@ -49,6 +50,7 @@
 #include "Display_ST7701.h"   // 屏幕驱动拷自 bringup/lcd_test/src（原件出自微雪例程）
 #include "TCA9554PWR.h"
 #include "I2C_Driver.h"
+#include "logtee.h"   // 日志同时从 USB 口和 UART 口出（要放在所有 include 后面）
 
 extern "C" void ble_store_config_init(void);
 
@@ -149,7 +151,12 @@ static volatile bool bleSynced = false;
 static volatile uint32_t realignAtMs = 0;
 static void printLiveAngle();   // 定义在 updateLive 后面
 static uint32_t zeroSetMs = 0;
-static int zeroCh = 0;   // 归零页现在归的是哪面墙（屏 1 点墙名换）   // 刚点过“设为 0°”的时间（按钮闪 2 秒“已设好”，这 2 秒里再点不算）
+static int zeroCh = 0;   // 校准页现在校的是哪面墙（屏 1 点墙名换）
+static int calTarget = 0;                // 校准页上“墙上是”选的角度
+static const char* calMsg = nullptr;     // 校准页最下面一行的提示（显示 3 秒）
+static bool calWarn = false;
+static uint32_t calMsgMs = 0, clearArmMs = 0, stepHoldMs = 0, stepRepeatMs = 0;
+static int stepDir = 0;   // 刚点过“设为 0°”的时间（按钮闪 2 秒“已设好”，这 2 秒里再点不算）
 static void requestRealign() { realignAtMs = millis() + 150; if (!realignAtMs) realignAtMs = 1; }
 void wifiSavedHook() { requestRealign(); }   // wifi_setup.cpp 存完新密码时调
 static uint32_t pairingUntilMs = 0;
@@ -165,6 +172,7 @@ static portMUX_TYPE rxMux = portMUX_INITIALIZER_UNLOCKED;
 static wlink::Packet rxPkt[board::CH_N];
 static volatile bool rxNew[board::CH_N];
 static volatile uint32_t chLastMs[board::CH_N], chLastSeq[board::CH_N];
+static volatile int chRssiSum[board::CH_N], chRssiN[board::CH_N], chRssiMin[board::CH_N];   // 收到的信号强度（dBm），每 2 秒清零
 static int chConfigured() { int n = 0; for (auto& c : board::CHANNELS) if (!board::unset(c.mac)) ++n; return n; }
 static int chOf(const uint8_t* mac) {
   for (int i = 0; i < board::CH_N; ++i)
@@ -192,6 +200,11 @@ static void onEspNow(const esp_now_recv_info_t* info, const uint8_t* data, int l
   }
   chLastMs[c] = now;
   chLastSeq[c] = p.seq;
+  if (info->rx_ctrl) {
+    int r = info->rx_ctrl->rssi;
+    chRssiSum[c] += r; ++chRssiN[c];
+    if (!chRssiMin[c] || r < chRssiMin[c]) chRssiMin[c] = r;
+  }
   espnowLastMs = now;
   ++espnowPackets;
   portENTER_CRITICAL_ISR(&rxMux);
@@ -694,6 +707,11 @@ static void printStatus() {
   Serial.printf("ESP-NOW 收到的所有包 %u，最后一个来自 %02X:%02X:%02X:%02X:%02X:%02X，%d 字节\n", (unsigned)espnowAll, espnowLastSrc[0], espnowLastSrc[1],
                 espnowLastSrc[2], espnowLastSrc[3], espnowLastSrc[4], espnowLastSrc[5], espnowLastLen);
   espnowAll = 0;
+  for (int i = 0; i < board::CH_N; ++i) {
+    if (chRssiN[i]) Serial.printf("信号 %c：这 2 秒 %d 包，平均 %d dBm，最弱 %d dBm（-80 以下就危险了）\n", board::CHANNELS[i].letter, chRssiN[i],
+                                  chRssiSum[i] / chRssiN[i], chRssiMin[i]);
+    chRssiSum[i] = chRssiN[i] = chRssiMin[i] = 0;
+  }
   for (auto& c : board::CHANNELS)
     if (!board::unset(c.mac)) Serial.printf("只收传感器 %c %02X:%02X:%02X:%02X:%02X:%02X\n", c.letter, c.mac[0], c.mac[1], c.mac[2], c.mac[3], c.mac[4], c.mac[5]);
   espnowPackets = 0; espnowSeqGaps = 0; espnowMaxGapMs = 0; espnowBad = 0; espnowOther = 0;
@@ -734,9 +752,7 @@ struct Cfg {
   bool idleOn = true;
   int idleFrom = 7, idleTo = 24;   // 闲时时钟显示时段（整点）
   uint32_t styleMask = 0xF;        // 哪几种角度风格参与轮换（位 0–3 = 仪器、logo 长条、纸印、洞石）
-  float zero[board::CH_N] = {};    // 每面墙归零的偏差（NVS：zeroK / zeroT / zeroS）
-  float gain[board::CH_N];         // 校准倍数：角度 = (读数 − 零点) × 倍数；负数 = 传感器装反了方向（NVS：gainK …）
-  Cfg() { for (auto& g : gain) g = 1; }
+  cal::Table cal[board::CH_N];     // 每面墙的校准点（calib.h；NVS：calK / calT / calS）
   int pauseSec = 30;               // 暂停放歌后还亮多久（秒；0 = 一直亮）
   int angleSec = 15;               // 墙停下后调角度画面还亮多久（秒；0 = 一直亮，直到有歌在放）
 };
@@ -1268,6 +1284,7 @@ struct Live {
   float raw = 0, angle = 0;    // 原始读数、减去归零偏差后的角度
   uint32_t rxMs = 0, movedMs = 0, stoppedMs = 0;
   bool moving = false, everMoved = false;
+  bool maybe = false;          // 先亮了（动了一点，还没确认是在调）
   MoveDetect det;
 };
 static Live live[board::CH_N];
@@ -1282,14 +1299,16 @@ static void updateLive(uint32_t now) {
     if (rxNew[c]) { p = rxPkt[c]; rxNew[c] = false; got = true; }
     portEXIT_CRITICAL(&rxMux);
     if (got && p.valid) {
-      if (!L.has && now - L.rxMs > 6000) { L.det.reset(); L.moving = false; }   // 断了很久才清空；换歌查封面断几秒不算
+      if (!L.has && now - L.rxMs > 6000) { L.det.reset(); L.moving = false; L.maybe = false; }   // 断了很久才清空；换歌查封面断几秒不算
       L.has = true;
       L.rxMs = now;
       L.raw = p.raw;
-      L.angle = wrap180(p.raw - cfg.zero[c]) * cfg.gain[c];
+      L.angle = cfg.cal[c].apply(p.raw);
       int e = L.det.add(p.raw, now);
-      if (e == 1) { L.moving = L.everMoved = true; lastMovedCh = c; Serial.printf("[live] %s 在调（%.1f°）\n", nm, L.angle); }
+      if (e == 2) { L.maybe = L.everMoved = true; lastMovedCh = c; Serial.printf("[live] %s 好像在动，先亮（%.1f°）\n", nm, L.angle); }
+      if (e == 1) { L.maybe = false; L.moving = L.everMoved = true; lastMovedCh = c; Serial.printf("[live] %s 在调（%.1f°）\n", nm, L.angle); }
       if (e == -1) { L.moving = false; L.stoppedMs = now; Serial.printf("[live] %s 停在 %.1f°\n", nm, L.angle); }
+      if (e == -2) { L.maybe = false; Serial.printf("[live] %s 没在调（多半是有人压了墙），淡出\n", nm); }
     }
     if (L.has && now - L.rxMs > 3000) { L.has = false; Serial.printf("[live] %s 没信号\n", nm); }   // 换歌查封面时无线会被占 2–4 秒
   }
@@ -1297,7 +1316,7 @@ static void updateLive(uint32_t now) {
 static void printLiveAngle() {
   for (int c = 0; c < board::CH_N; ++c)
     if (live[c].has)
-      Serial.printf("角度 %s：读数 %.2f°，显示 %.2f°（零点 %.2f，倍数 %.4f）\n", board::CHANNELS[c].name, live[c].raw, live[c].angle, cfg.zero[c], cfg.gain[c]);
+      Serial.printf("角度 %s：读数 %.2f°，显示 %.2f°（校准点 %d 个）\n", board::CHANNELS[c].name, live[c].raw, live[c].angle, cfg.cal[c].n);
 }
 static bool anyPlaying() {   // 有手机在放歌
   for (auto& p : phones) if (p.stage == Stage::Ready && p.pb.state == ams::STATE_PLAYING) return true;
@@ -1306,7 +1325,7 @@ static bool anyPlaying() {   // 有手机在放歌
 static bool chShow(int c, uint32_t now) {
   const Live& L = live[c];
   if (!L.has || !L.everMoved) return false;
-  if (L.moving) return true;
+  if (L.moving || L.maybe) return true;
   if (cfg.angleSec <= 0) return !anyPlaying();   // 一直亮：直到有歌在放
   return now - L.stoppedMs < (uint32_t)cfg.angleSec * 1000;
 }
@@ -1383,6 +1402,12 @@ static void updateAngle(uint32_t now) {
 }
 
 // ---------- 设置页（长按 3 秒进；S2 一圈图标，见 settings_view.h） ----------
+static void printCal(int c) {
+  const cal::Table& t = cfg.cal[c];
+  Serial.printf("[cal] %s：%d 个校准点", board::CHANNELS[c].name, t.n);
+  for (int i = 0; i < t.n; ++i) Serial.printf("%s读数 %.2f° = %.1f°", i ? "，" : "：", t.p[i].raw, t.p[i].deg);
+  Serial.println();
+}
 static void loadCfg() {
   Preferences p;
   p.begin(PREF_NS, true);
@@ -1394,17 +1419,18 @@ static void loadCfg() {
   cfg.idleTo = p.getInt("idleTo", cfg.idleTo);
   cfg.styleMask = p.getUInt("styles", cfg.styleMask);
   for (int i = 0; i < board::CH_N; ++i) {
-    char kz[8], kg[8];
+    char kc[8], kz[8], kg[8];
+    snprintf(kc, sizeof kc, "cal%c", board::CHANNELS[i].letter);
     snprintf(kz, sizeof kz, "zero%c", board::CHANNELS[i].letter);
     snprintf(kg, sizeof kg, "gain%c", board::CHANNELS[i].letter);
-    cfg.zero[i] = p.getFloat(kz, cfg.zero[i]);
-    cfg.gain[i] = p.getFloat(kg, cfg.gain[i]);
+    cal::Table t;
+    if (p.getBytesLength(kc) == sizeof t && p.getBytes(kc, &t, sizeof t) == sizeof t && t.version == 1 && t.n <= cal::Table::MAX) cfg.cal[i] = t;
+    else if (p.isKey(kz)) cfg.cal[i].fromZeroGain(p.getFloat(kz, 0), p.getFloat(kg, 1));   // 旧格式：零点 + 倍数
   }
   cfg.pauseSec = p.getInt("pauseS", cfg.pauseSec);
   cfg.angleSec = p.getInt("angleS", cfg.angleSec);
   p.end();
-  for (int i = 0; i < board::CH_N; ++i)
-    Serial.printf("[cfg] %s 零点 %.2f°，倍数 %.4f\n", board::CHANNELS[i].name, cfg.zero[i], cfg.gain[i]);
+  for (int i = 0; i < board::CH_N; ++i) printCal(i);
   Serial.printf("[cfg] 亮度 歌 %.2f / 角度 %.2f / 闲时 %.2f，时钟 %s %d–%d 点，风格 %X\n", cfg.blMusic, cfg.blAngle, cfg.blIdle,
                 cfg.idleOn ? "开" : "关", cfg.idleFrom, cfg.idleTo, (unsigned)cfg.styleMask);
 }
@@ -1419,11 +1445,9 @@ static void saveCfg() {
   p.putInt("idleTo", cfg.idleTo);
   p.putUInt("styles", cfg.styleMask);
   for (int i = 0; i < board::CH_N; ++i) {
-    char kz[8], kg[8];
-    snprintf(kz, sizeof kz, "zero%c", board::CHANNELS[i].letter);
-    snprintf(kg, sizeof kg, "gain%c", board::CHANNELS[i].letter);
-    p.putFloat(kz, cfg.zero[i]);
-    p.putFloat(kg, cfg.gain[i]);
+    char kc[8];
+    snprintf(kc, sizeof kc, "cal%c", board::CHANNELS[i].letter);
+    p.putBytes(kc, &cfg.cal[i], sizeof cfg.cal[i]);
   }
   p.putInt("pauseS", cfg.pauseSec);
   p.putInt("angleS", cfg.angleSec);
@@ -1507,23 +1531,40 @@ static void renderSettings(uint32_t now) {
     case sv::Wifi: {
       bool ok = WiFi.status() == WL_CONNECTED;
       int r = WiFi.RSSI(), bars = r > -55 ? 4 : r > -65 ? 3 : r > -75 ? 2 : 1;
-      sv::wifi(cv, F, WiFi.SSID().c_str(), ok, bars, WiFi.localIP().toString().c_str());
+      std::string st = "没连上";
+      int left = wifisetup::retryInSec();
+      if (wifisetup::trying()) st = "正在连…";
+      else if (left >= 0) {
+        char b[48];
+        snprintf(b, sizeof b, "没找到这个网络，%d 分钟后再试", (left + 59) / 60);
+        st = b;
+      }
+      // 没连上时显示存着的网络名（原来用 WiFi.SSID()，没连上是空的，屏上就写“没有设置”，看着像忘了）
+      sv::wifi(cv, F, ok ? WiFi.SSID().c_str() : wifisetup::saved().c_str(), ok, bars, WiFi.localIP().toString().c_str(), st);
       break;
     }
     case sv::Phones: sv::phones(cv, F, listRows, listN, listN < MAX_PHONES); break;
-    case sv::WifiSetup: sv::wifiSetup(cv, F, (int)wifisetup::state(), qrBits, qrN, wifisetup::target().c_str()); break;
+    case sv::WifiSetup: sv::wifiSetup(cv, F, (int)wifisetup::state(), qrBits, qrN, wifisetup::target().c_str(), wifisetup::failHint()); break;
     case sv::Pairing: {
       int left = pairingOpen ? (int)((int32_t)(pairingUntilMs - now) / 1000) : 0;
       sv::pairing(cv, F, left < 0 ? 0 : left, PAIR_WINDOW_MS / 1000, DEVICE_NAME);
       break;
     }
     case sv::Forget: sv::forget(cv, F, forgetIdx >= 0 && forgetIdx < listN ? listRows[forgetIdx].name : ""); break;
-    case sv::Zero:
-      sv::zero(cv, F, board::CHANNELS[zeroCh].name, board::CH_N > 1 ? board::CHANNELS[(zeroCh + 1) % board::CH_N].name : nullptr,
-               live[zeroCh].has, live[zeroCh].angle, cfg.zero[zeroCh], zeroSetMs && millis() - zeroSetMs < 2000);
+    case sv::Zero: {   // 角度校准页（原来的归零页）
+      const cal::Table& t = cfg.cal[zeroCh];
+      float pts[cal::Table::MAX];
+      for (int i = 0; i < t.n; ++i) pts[i] = t.p[i].deg;
+      std::sort(pts, pts + t.n);
+      uint32_t ms = millis();
+      bool showMsg = calMsg && ms - calMsgMs < 3000;
+      sv::calib(cv, F, board::CHANNELS[zeroCh].name, board::CH_N > 1 ? board::CHANNELS[(zeroCh + 1) % board::CH_N].name : nullptr,
+                live[zeroCh].has, live[zeroCh].moving, live[zeroCh].angle, calTarget, pts, t.n, showMsg ? calMsg : nullptr, calWarn,
+                zeroSetMs && ms - zeroSetMs < 2000, clearArmMs && ms - clearArmMs < 3000);
       break;
+    }
     case sv::Clock: sv::clock(cv, F, cfg.idleOn, cfg.idleFrom, cfg.idleTo); break;
-    case sv::ScreenRules: sv::screenRules(cv, F, cfg.pauseSec, cfg.angleSec, cfg.idleOn, cfg.idleFrom, cfg.idleTo); break;
+    case sv::ScreenRules: sv::screenRules(cv, F, cfg.pauseSec, cfg.angleSec, cfg.idleOn, cfg.idleFrom, cfg.idleTo, time(nullptr) >= 1700000000); break;
     case sv::Styles:
       for (int st = 0; st < ast::STYLE_COUNT; ++st) {
         if (!thumbs[st]) continue;
@@ -1542,6 +1583,17 @@ static void renderSettings(uint32_t now) {
 static void settingsRaw(bool pressed, int x, int y, uint32_t now) {
   settingsTouchMs = now;
   if (pressed && !gest.down) dragUsed = false;   // 新的一次按下
+  if (page == sv::Zero) {   // 校准页的 ±：按下就加一，按住 0.5 秒以后每 0.12 秒再加一
+    if (!pressed) { stepDir = 0; return; }
+    int d = sv::calibStepHit(x, y);
+    if (!gest.down) {
+      stepDir = d;
+      if (d) { calTarget = std::max(-30, std::min(90, calTarget + d)); stepHoldMs = stepRepeatMs = now; dragUsed = true; clearArmMs = 0; setPending = 2; }
+    } else if (stepDir && d == stepDir && now - stepHoldMs > 500 && now - stepRepeatMs > 120) {
+      calTarget = std::max(-30, std::min(90, calTarget + d)); stepRepeatMs = now; setPending = 2;
+    }
+    return;
+  }
   if (!pressed || page != sv::Brightness) return;
   float v;
   if (!sv::brightnessHit(x, y, v)) return;
@@ -1574,6 +1626,7 @@ static void settingsGesture(gesture::G g, uint32_t now) {
       int k = sv::ringHit(x, y);
       if (k < 0) break;
       if (sv::RING_PAGES[k] == sv::Phones) refreshPhones();
+      if (sv::RING_PAGES[k] == sv::Zero) { calTarget = 0; calMsg = nullptr; clearArmMs = 0; zeroSetMs = 0; }
       goPage(sv::RING_PAGES[k]);
       break;
     }
@@ -1616,16 +1669,48 @@ static void settingsGesture(gesture::G g, uint32_t now) {
       if (k >= 0) { refreshPhones(); goPage(sv::Phones); }
       break;
     }
-    case sv::Zero:
-      if (board::CH_N > 1 && sv::zeroNameHit(x, y)) { zeroCh = (zeroCh + 1) % board::CH_N; zeroSetMs = 0; setPending = 2; break; }   // 换一面墙
-      if (live[zeroCh].has && sv::zeroHit(x, y) && !(zeroSetMs && millis() - zeroSetMs < 2000)) {   // 墙竖直时点：把现在的读数当 0°
-        cfg.zero[zeroCh] = live[zeroCh].raw;
-        live[zeroCh].angle = 0;
-        zeroSetMs = millis();
+    case sv::Zero: {   // 角度校准
+      uint32_t ms = millis();
+      auto say = [&](const char* m, bool warn) { calMsg = m; calWarn = warn; calMsgMs = ms; };
+      if (board::CH_N > 1 && sv::calibNameHit(x, y)) {   // 换一面墙
+        zeroCh = (zeroCh + 1) % board::CH_N; zeroSetMs = 0; clearArmMs = 0; calMsg = nullptr; setPending = 2; break;
+      }
+      if (sv::calibStepHit(x, y)) break;   // ± 在按下时就处理了（settingsRaw，按住连续加减）
+      if (sv::calibClearHit(x, y)) {
+        if (clearArmMs && ms - clearArmMs < 3000) {   // 第二下：真的清空
+          cfg.cal[zeroCh] = cal::Table();
+          live[zeroCh].angle = cfg.cal[zeroCh].apply(live[zeroCh].raw);
+          clearArmMs = 0;
+          say("清空了，先在 0° 记一个点", false);
+          Serial.printf("[settings] %s 校准清空\n", board::CHANNELS[zeroCh].name);
+        } else {
+          clearArmMs = ms;
+          say("再点一下“确定”就清空", true);
+        }
         setPending = 2;
-        Serial.printf("[settings] %s 归零：偏差 %.2f°\n", board::CHANNELS[zeroCh].name, cfg.zero[zeroCh]);
+        break;
+      }
+      clearArmMs = 0;
+      if (sv::calibRecordHit(x, y)) {
+        Live& L = live[zeroCh];
+        if (!L.has) { say("没有传感器信号", true); }
+        else if (L.moving) { say("墙在动，停稳再记", true); }
+        else if (zeroSetMs && ms - zeroSetMs < 2000) break;
+        else {
+          cal::Result r = cfg.cal[zeroCh].add(L.raw, (float)calTarget);
+          if (r == cal::Added || r == cal::Replaced) {
+            L.angle = cfg.cal[zeroCh].apply(L.raw);
+            zeroSetMs = ms;
+            if (r == cal::Replaced) say("离旧的点太近，换掉了旧的", false); else calMsg = nullptr;
+          } else if (r == cal::Inconsistent) say("对不上：角度选错了？", true);
+          else say("点满了，先清空", true);
+          Serial.printf("[settings] %s 记点 读数 %.2f° = %d°：结果 %d\n", board::CHANNELS[zeroCh].name, L.raw, calTarget, (int)r);
+          printCal(zeroCh);
+        }
+        setPending = 2;
       }
       break;
+    }
     case sv::ScreenRules: {
       int k = sv::screenRulesHit(x, y);
       if (k == 0) cfg.pauseSec = sv::nextStep(sv::PAUSE_STEPS, cfg.pauseSec);
@@ -1927,25 +2012,53 @@ void loop() {
     if (ch == 'c') { ble_store_clear(); Serial.println("[pair] 已清空所有绑定"); }
     if (ch == 'k' && screenOk) showCalibration();   // 换了屏要重新挑白平衡时用
     if (ch == 'd' && !demo.active) startDemo(now);  // 演示一次调角度（长按现在用来进设置）
-    if (ch == 'z') {   // 校准：现在是 0°（电脑上发，测试用；屏上“角度归零”一样）
-      bool any = false;   // 有信号的墙都归零
+    if (ch == 'z') {   // 归零：有信号的墙都从头来，现在是 0°（屏上“角度归零”一样）
+      bool any = false;
       for (int c = 0; c < board::CH_N; ++c)
-        if (live[c].has) { cfg.zero[c] = live[c].raw; any = true; Serial.printf("[cal] %s 归零：零点 %.2f°\n", board::CHANNELS[c].name, cfg.zero[c]); }
+        if (live[c].has) { cfg.cal[c].reset(live[c].raw, 0); any = true; printCal(c); }
       if (any) saveCfg(); else Serial.println("[cal] 没有传感器信号，不能归零");
     }
-    if (ch == 'a') {   // 校准：a30 = 现在是 30°（先归零，再把墙放到一个量过的角度）
-      float known = Serial.parseFloat();
-      int c = lastMovedCh;   // 校准最近动过的那面墙
-      float d = wrap180(live[c].raw - cfg.zero[c]);
-      if (!live[c].has) Serial.println("[cal] 没有传感器信号");
-      else if (fabsf(known) < 10 || fabsf(d) < 5) Serial.printf("[cal] 离零点太近（读数差 %.2f°，已知 %.1f°），放到 10° 以上再校\n", d, known);
+    if (ch == 'a') {   // 加校准点：a20 = 最近动过的那面墙现在是 20°；aK20 / aT35 / aS12.5 指定哪面墙
+      String rest = Serial.readStringUntil('\n');
+      rest.trim();
+      int c = lastMovedCh;
+      if (rest.length() && isalpha((unsigned char)rest[0])) {
+        char L = toupper(rest[0]);
+        c = -1;
+        for (int i = 0; i < board::CH_N; ++i) if (board::CHANNELS[i].letter == L) c = i;
+        rest = rest.substring(1);
+      }
+      float known = rest.toFloat();
+      if (c < 0) Serial.println("[cal] 这块屏没有这面墙");
+      else if (!live[c].has) Serial.printf("[cal] %s 没有传感器信号\n", board::CHANNELS[c].name);
+      else if (live[c].moving) Serial.printf("[cal] %s 还在动，停稳再记\n", board::CHANNELS[c].name);
       else {
-        float g = known / d;
-        if (fabsf(fabsf(g) - 1) > 0.15f) Serial.printf("[cal] 倍数 %.3f 离 1 太远，可能量错了，没改\n", g);
-        else { cfg.gain[c] = g; saveCfg(); Serial.printf("[cal] %s 倍数 %.4f（读数差 %.2f° = 已知 %.1f°）\n", board::CHANNELS[c].name, g, d, known); }
+        static const char* why[] = {"加上了", "离已有的点太近，换掉了旧的", "", "和别的点对不上（角度输错了？），没记", "点满了（最多 6 个），没记"};
+        cal::Result r = cfg.cal[c].add(live[c].raw, known);
+        Serial.printf("[cal] %s 读数 %.2f° = %.1f°：%s\n", board::CHANNELS[c].name, live[c].raw, known, why[r]);
+        if (r == cal::Added || r == cal::Replaced) { saveCfg(); live[c].angle = cfg.cal[c].apply(live[c].raw); }
+        printCal(c);
       }
     }
-    if (ch == 'r') { for (int c = 0; c < board::CH_N; ++c) { cfg.zero[c] = 0; cfg.gain[c] = 1; } saveCfg(); Serial.println("[cal] 校准清掉了"); }
+    if (ch == 'l') for (int c = 0; c < board::CH_N; ++c) printCal(c);   // 列出校准点
+    if (ch == 'r') { for (int c = 0; c < board::CH_N; ++c) cfg.cal[c] = cal::Table(); saveCfg(); Serial.println("[cal] 校准清掉了"); }
+    if (ch == 'W') {   // 清掉存着的 Wi‑Fi，然后重启（编译进去的 wifi_secrets.h 也不用，干干净净重新扫码连）
+      wifisetup::forget();
+      Preferences p;
+      p.begin(PREF_NS, false);
+      p.putBool("wNoFb", true);   // 不再退回编译进去的那个网络
+      p.end();
+      Serial.println("[wifi] 2 秒后重启");
+      Serial.flush();
+      delay(2000);
+      ESP.restart();
+    }
+    if (ch == 'P') {   // 查收包用：无线省电（连着路由器时芯片会间歇“打瞌睡”）开 / 关
+      static bool psOff = false;
+      psOff = !psOff;
+      esp_err_t e = esp_wifi_set_ps(psOff ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
+      Serial.printf("[wifi] 省电%s：%s\n", psOff ? "关" : "开", esp_err_to_name(e));
+    }
     if (ch == 'w') {   // 查画面不稳用：临时关 / 开 Wi‑Fi 连接（ESP-NOW 照常）
       if (WiFi.status() == WL_CONNECTED) { WiFi.setAutoReconnect(false); WiFi.disconnect(false, false); Serial.println("[wifi] 临时断开（再按 w 连回）"); }
       else { WiFi.setAutoReconnect(true); wifisetup::begin(nullptr, nullptr); Serial.println("[wifi] 连回"); }
@@ -1970,6 +2083,7 @@ void loop() {
   }
 
   if (realignAtMs && (int32_t)(now - realignAtMs) >= 0) { realignAtMs = 0; realignPanel("写过闪存 / 无线状态变了"); }
+  wifisetup::keep(now);   // 找不到网络时别让信道乱跳
   {   // 每 200 ms 广播一次“我在这个信道，我要这几个传感器”：传感器靠它找到屏（屏的信道跟着路由器走），名单里没有的传感器不会来
     static uint32_t lastHello = 0;
     if ((int32_t)(now - lastHello) >= 200) {

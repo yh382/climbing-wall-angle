@@ -3,6 +3,7 @@
 //       2) Backlight_Init() 开机设 0 而不是例程的 50，保证第一帧画好前背光不亮；
 //       3) printf -> Serial.printf，例程的 printf 走 UART0，这块板只插了 USB，看不见。
 #include "Display_ST7701.h"  
+#include "logtee.h"   // 日志同时从 USB 口和 UART 口出（要放在所有 include 后面）
       
 spi_device_handle_t SPI_handle = NULL;     
 esp_lcd_panel_handle_t panel_handle = NULL;            
