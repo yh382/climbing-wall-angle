@@ -30,7 +30,7 @@ inline const char* styleName(int s) {
 inline bool lightBg(int s) { return s == Paper || s == Stone; }
 
 // d150：150 号数字（也借它的 °）；d170 / d96：大、中数字；t42 / t34：字母 K、T；l24：小标注（英文）
-struct Fonts { const text::Font *d150, *d170, *d96, *t42, *t34, *l24; };
+struct Fonts { const text::Font *d150, *d170, *d96, *t42, *t34, *l24, *big = nullptr; };   // big：K、T 两行用的大粗数字（字库包第 7 套，没有就是空）
 
 // ---------- 噪声 ----------
 inline uint32_t hsh(int x, int y, uint32_t s = 0) {
@@ -435,6 +435,66 @@ void dualDynamic(Cv& cv, int style, float ka, int kw, float ta, int tw, const Fo
     }
   }
 }
+// ---------- K、T 两行·大字（2026-12-01 用户要的：越简单越好、看得清最重要） ----------
+// 上行：向左的短尖三角 + K 板角度；下行：向右的短尖三角 + T 板角度。数字用大粗字（F.big，字库里带 h 的那套）。
+// dark = 黑底白字；否则纸色底墨字。没信号的那面数字写“--”。
+template <class Cv>
+void tri(Cv& cv, float tipX, float cy, float depth, float h, bool left, Col col, float a = 1) {   // 实心三角，4×4 抗锯齿
+  float bx = left ? tipX + depth : tipX - depth;
+  float x0 = std::min(tipX, bx), x1 = std::max(tipX, bx);
+  for (int y = (int)floorf(cy - h / 2); y <= (int)ceilf(cy + h / 2); ++y)
+    for (int x = (int)floorf(x0); x <= (int)ceilf(x1); ++x) {
+      int in = 0;
+      for (int sy = 0; sy < 4; ++sy)
+        for (int sx = 0; sx < 4; ++sx) {
+          float px = x + (sx + 0.5f) / 4, py = y + (sy + 0.5f) / 4;
+          float d = left ? px - tipX : tipX - px;          // 离尖多远
+          if (d < 0 || d > depth) continue;
+          if (fabsf(py - cy) <= (h / 2) * (d / depth)) ++in;
+        }
+      if (in) cv.blend(x, y, col, a * in / 16.f);
+    }
+}
+inline int textW(const text::Font& f, const std::string& s, int track = 0, bool tab = true) {   // 和 run() 一样量宽度（° 不算）
+  auto cps = text::decodeUtf8(s);
+  int cell = digitCell(f), w = 0, n = 0;
+  for (uint32_t c : cps) if (c != 0xB0) { w += tab && isDigit(c) ? cell : f.advance(c); ++n; }
+  return w + (n > 1 ? (n - 1) * track : 0);
+}
+static const float BIG_ROW1 = 214, BIG_ROW2 = 380, BIG_GAP = 22;
+static const int BIG_TRACK = 10;   // 大粗字字距：粗了以后字会挨在一起
+// 不动的部分：只有 Tensio 的 logo，放在第二行数字下面（K BOARD 字样不要）
+static const float BIG_LOGO_Y = 430, BIG_LOGO_S = 44;
+template <class Cv>
+void dualBigStatic(Cv& cv, bool dark, float logoY = BIG_LOGO_Y, float logoS = BIG_LOGO_S) {
+  if (dark) logo(cv, 240, logoY, logoS, gray(0.5f), 1, BLACK, false);
+  else logo(cv, 240, logoY, logoS, INK, 0.9f, PAPER, false);
+}
+template <class Cv>
+void dualBig(Cv& cv, bool dark, float ka, int kw, float ta, int tw, const text::Font& big, const Fonts& F, bool kOk = true, bool tOk = true,
+             float triD = 60, float triH = 92) {   // 三角“大”号（用户 2026-12-01 挑的）
+  const float BIG_TRI_D = triD, BIG_TRI_H = triH;
+  Col num = dark ? gray(0.97f) : INK, tCol = dark ? gray(0.97f) : INK;
+  text::Glyph g8;
+  float capH = big.find('8', g8) ? -g8.oy : 110;     // 数字高度（基线往上）
+  // 两行左边对齐，整体按“88”或更宽的那行居中（−12 这种更宽的数整体往左挪，° 不出圆）
+  float wRef = std::max({(float)textW(big, "88", BIG_TRACK), kOk ? (float)textW(big, std::to_string(kw), BIG_TRACK) : 0.f,
+                         tOk ? (float)textW(big, std::to_string(tw), BIG_TRACK) : 0.f});
+  float ringR = capH * 0.11f, ringW = capH * 0.045f;  // °：自己画一个细圈（粗字的 ° 是个实心疙瘩）
+  float left = 240 - (BIG_TRI_D + BIG_GAP + wRef + 8 + 2 * ringR) / 2;
+  float numL = left + BIG_TRI_D + BIG_GAP;
+  struct { float base; bool ok; int w; bool isK; } rows[] = {{BIG_ROW1, kOk, kw, true}, {BIG_ROW2, tOk, tw, false}};
+  for (auto& r : rows) {
+    float cy = r.base - capH / 2;
+    if (r.isK) tri(cv, left, cy, BIG_TRI_D, BIG_TRI_H, true, AMBER);
+    else tri(cv, left + BIG_TRI_D, cy, BIG_TRI_D, BIG_TRI_H, false, tCol);
+    std::string s = r.ok ? std::to_string(r.w) : "--";
+    int w = textW(big, s, BIG_TRACK);
+    label(cv, big, F, s, numL + w / 2.0f, (int)r.base, num, 1, BIG_TRACK, true);
+    if (r.ok) arc(cv, numL + w + 8 + ringR, r.base - capH + ringR, ringR, 0, 359.9f, ringW / 2, num);
+  }
+}
+
 template <class Cv>
 void dual(Cv& cv, int style, float ka, int kw, float ta, int tw, const Fonts& F) {
   dualStatic(cv, style, F);

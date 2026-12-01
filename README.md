@@ -96,7 +96,7 @@ pio run -t upload --upload-port <C3 的串口>
 ```bash
 # 字体：思源黑体 / Noto Sans SC Light（SIL OFL），下载 NotoSansSC-Light.otf 放到 bringup/fonts/
 cd bringup/ams_test
-python3 tools/make_font.py ../fonts/NotoSansSC-Light.otf data/fonts.bin 42b 34 150d 170d 96d 24u
+python3 tools/make_font.py ../fonts/NotoSansSC-Light.otf data/fonts.bin 42b 34 150d 170d 96d 24u 160dh
 esptool --chip esp32s3 --port <屏的串口> -b 921600 write_flash 0x610000 data/fonts.bin
 ```
 

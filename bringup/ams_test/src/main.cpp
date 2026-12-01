@@ -803,7 +803,7 @@ static const uint32_t FADE_IN_MS = 400, FADE_SWAP_MS = 300, FADE_OUT_MS = 1200;
 static const uint32_t ANGLE_OUT_MS = 150, ANGLE_IN_MS = 150;   // 切到角度画面：原来的画面淡出 0.15 秒，角度淡入 0.15 秒（实际用时，不管亮度多少）
 static const uint32_t COVER_FADE_MS = 1500;    // 封面到了以后从“算的颜色”过渡到封面
 
-static text::Font fontTitle, fontArtist, fontDigits, fontD170, fontD96, fontL24;
+static text::Font fontTitle, fontArtist, fontDigits, fontD170, fontD96, fontL24, fontBig;
 static ast::Fonts angleFonts{};
 static uint16_t* bgLight[2] = {nullptr, nullptr};   // 纸、洞石两种亮底，开机算一次（各 450 KB，放 PSRAM）
 static uint16_t* bgDim = nullptr;                    // 放歌时调角度：压暗的封面背景
@@ -929,8 +929,10 @@ static bool mountFont() {
   bool d96 = text::loadFromPack(fontD96, (const uint8_t*)ptr, part->size, 4);
   bool l24 = text::loadFromPack(fontL24, (const uint8_t*)ptr, part->size, 5);
   if (!d170 || !d96 || !l24) Serial.println("[font] 字库包是旧的：缺 170/96 号数字或 24 号英文，角度画面先借别的字号");
+  bool big = text::loadFromPack(fontBig, (const uint8_t*)ptr, part->size, 6);   // 160 号大粗数字（K、T 两行）
+  if (!big) Serial.println("[font] 字库包里没有大粗数字：K、T 两行先用原来的样子");
   angleFonts = {&fontDigits, d170 ? &fontD170 : &fontDigits, d96 ? &fontD96 : &fontDigits, &fontTitle, &fontArtist,
-                l24 ? &fontL24 : &fontArtist};
+                l24 ? &fontL24 : &fontArtist, big ? &fontBig : nullptr};
   return true;
 }
 
@@ -1275,7 +1277,8 @@ static void renderAngle(uint32_t now, float ka, int kw, float ta, int tw, bool k
   if (angleBase) pacedCopy(fb, angleBase, bytes);
   else pacedClear(fb, bytes);
   Fb565 cv{fb};
-  if (demo.dual) ast::dualDynamic(cv, demo.style, ka, kw, ta, tw, angleFonts, kOk, tOk);
+  if (demo.dual && angleFonts.big) ast::dualBig(cv, !ast::lightBg(demo.style), ka, kw, ta, tw, *angleFonts.big, angleFonts, kOk, tOk);
+  else if (demo.dual) ast::dualDynamic(cv, demo.style, ka, kw, ta, tw, angleFonts, kOk, tOk);
   else ast::singleDynamic(cv, demo.style, ka, kw, angleFonts);
   present();
   ++frames;
@@ -1434,6 +1437,8 @@ static void updateAngle(uint32_t now) {
       angleCh = lastMovedCh;
       Serial.printf("[live] 风格：%s%s\n", ast::styleName(demo.style), demo.dual ? "，两行" : "");
     }
+    bool bigDual = demo.dual && angleFonts.big;
+    if (bigDual) demo.style = ast::lightBg(demo.style) ? ast::Paper : ast::Instrument;   // 大字两行只有两种：黑底、纸色底
     demoWhole = dial::Whole();
     demoWholeT = dial::Whole();
     // 刚才在放歌：用最后那一帧的封面背景（不带字），压得更暗，黑底的两种风格叠在上面
@@ -1446,14 +1451,15 @@ static void updateAngle(uint32_t now) {
     memset(fbs[0], 0, geo.N * geo.N * 2);   // 屏这时是黑的（背光 0），两张都清掉
     memset(fbs[1], 0, geo.N * geo.N * 2);
     // 底图：背景（亮底 / 压暗封面 / 黑）+ 这个风格不动的部分，这次调整只画一次
-    bool overCover = haveDim && !ast::lightBg(demo.style);
+    bool overCover = haveDim && !ast::lightBg(demo.style) && !bigDual;   // 大字两行要看得清：不叠封面，纯黑底
     if (angleBase) {
       uint32_t t0 = millis();
       uint16_t* src = demo.style == ast::Paper ? bgLight[0] : demo.style == ast::Stone ? bgLight[1] : (overCover ? bgDim : nullptr);
       if (src) memcpy(angleBase, src, geo.N * geo.N * 2);
       else memset(angleBase, 0, geo.N * geo.N * 2);
       Fb565 cv{angleBase};
-      if (demo.dual) ast::dualStatic(cv, demo.style, angleFonts);
+      if (bigDual) ast::dualBigStatic(cv, !ast::lightBg(demo.style));   // 大字两行：不动的只有下面的 Tensio logo
+      else if (demo.dual) ast::dualStatic(cv, demo.style, angleFonts);
       else ast::singleStatic(cv, demo.style, angleFonts, demo.active ? board::CHANNELS[0].name : board::CHANNELS[angleCh].name);
       Serial.printf("[angle] 底图 %u ms\n", (unsigned)(millis() - t0));
     }

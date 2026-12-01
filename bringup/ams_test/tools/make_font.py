@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """把 NotoSansSC-Light.otf 渲染成屏幕用的位图字库（4 位灰度，游程压缩），可以一次打几个字号。
 
-用法：python3 -P tools/make_font.py <字体.otf> <输出.bin> 42b 34 150d 170d 96d 24u（带 d 的只做数字，带 a 的只做英文，带 u 的做英文 + 程序里用到的中文，带 b 的加粗一点）
+用法：python3 -P tools/make_font.py <字体.otf> <输出.bin> 42b 34 150d 170d 96d 24u 160dh（带 d 的只做数字，带 a 的只做英文，带 u 的做英文 + 程序里用到的中文，带 b 的加粗一点，带 h 的大粗）
 
 输出是一个“字库包”（小端）：
   b"YFPK", u32 字库个数 n, 然后 n × (u32 偏移, u32 长度)，每个字库从 4 字节对齐处开始。
@@ -13,11 +13,13 @@
     0x80–0xFF：值 v=(b>>3)&15（1–15）的像素，连续 (b&7)+1 个
   按行优先，一直解到 宽×高 个像素为止。
 """
+import os
 import struct
 import sys
 
 from PIL import Image, ImageFilter, ImageFont
 
+HEAVY = int(os.environ.get("HEAVY", "20"))   # 带 h 的：大粗（闲时 K、T 两行的大数字），4 倍图上每边长这么多像素（20 ≈ 每边粗 5 像素，用户 2026-12-01 挑的粗细）
 BOLD = 2   # 带 b 的字号加粗多少（4 倍图上的像素；2 ≈ 笔画两边各粗 0.5 像素）
 
 
@@ -130,8 +132,10 @@ def main():
         ui.update(ord(c) for c in open(fn, encoding="utf-8").read() if ord(c) >= 0x80)
     ui = sorted(ui)
     # 带 b 的整套字加粗一点（假粗体）：放歌的歌名用
+    # 带 h 的：大粗（数字）
     pick = lambda sp: digits if sp.endswith("d") else latin if sp.endswith("a") else ui if sp.endswith("u") else full
-    fonts = [build(src, int(sp.rstrip("dabu")), pick(sp.rstrip("b")), BOLD if sp.endswith("b") else 0) for sp in specs]
+    fonts = [build(src, int(sp.rstrip("dabuh")), pick(sp.rstrip("bh")), HEAVY if sp.endswith("h") else BOLD if sp.endswith("b") else 0)
+             for sp in specs]
     head = b"YFPK" + struct.pack("<I", len(fonts))
     pos = len(head) + 8 * len(fonts)
     entries, body = b"", b""
