@@ -389,43 +389,48 @@ void dualStatic(Cv& cv, int style, const Fonts& F) {
       break;
   }
 }
+// kOk / tOk：这面墙有没有信号。没信号：数字写“--”，不画它的指针
 template <class Cv>
-void dualDynamic(Cv& cv, int style, float ka, int kw, float ta, int tw, const Fonts& F) {
+void dualDynamic(Cv& cv, int style, float ka, int kw, float ta, int tw, const Fonts& F, bool kOk = true, bool tOk = true) {
+  std::string ks = kOk ? deg(kw) : "--", ts = tOk ? deg(tw) : "--";
   switch (style) {
     case Instrument:
-      pointer(cv, R + 10, ka, AMBER, 2.2f);
-      pointer(cv, R - 26, ta, gray(0.9f), 1.6f);
-      label(cv, *F.d96, F, deg(kw), NX, ROW1, gray(0.97f), 1, 0, true);
-      label(cv, *F.d96, F, deg(tw), NX, ROW2, gray(0.97f), 1, 0, true);
+      if (kOk) pointer(cv, R + 10, ka, AMBER, 2.2f);
+      if (tOk) pointer(cv, R - 26, ta, gray(0.9f), 1.6f);
+      label(cv, *F.d96, F, ks, NX, ROW1, gray(0.97f), 1, 0, true);
+      label(cv, *F.d96, F, ts, NX, ROW2, gray(0.97f), 1, 0, true);
       break;
     case Bar: {
       float gy = 412, L = 120, W = 40;   // 短一点、往里收：转到 ±60° 也不出圆
-      struct { float px, a; Col c; } b[] = {{160, ka, AMBER}, {320, ta, gray(0.9f)}};
+      struct { float px, a; Col c; bool ok; } b[] = {{160, ka, AMBER, kOk}, {320, ta, gray(0.9f), tOk}};
       for (auto& k : b) {
+        if (!k.ok) continue;
         float t = k.a * PI_F / 180, py = gy - (W / 2) * sinf(fabsf(t)) - 3;
         for (int j = 0; j < 5; ++j) capsule(cv, k.px, py - 10 - j * 26, k.px, py - 20 - j * 26, 0.9f, gray(0.28f));
         bar(cv, k.px + (L / 2) * sinf(t), py - (L / 2) * cosf(t), L, W, 7, k.a, PAPER, 0.95f, true, BLACK);
         if (fabsf(k.a) > 0.5f) arc(cv, k.px, py, 56, 0, k.a, 1.3f, k.c, 0.9f);
       }
-      label(cv, *F.d96, F, deg(kw), 142, 196, gray(0.97f), 1, 0, true);
-      label(cv, *F.d96, F, deg(tw), 338, 196, gray(0.97f), 1, 0, true);
+      label(cv, *F.d96, F, ks, 142, 196, gray(0.97f), 1, 0, true);
+      label(cv, *F.d96, F, ts, 338, 196, gray(0.97f), 1, 0, true);
       break;
     }
     case Paper: {
       float tk = ka * PI_F / 180, tt = ta * PI_F / 180;
-      bar(cv, CX + (R - 30) * sinf(tk), CY - (R - 30) * cosf(tk), 40, 14, 4, ka, AMBER, 1, true, PAPER);
-      bar(cv, CX + (R - 30) * sinf(tt), CY - (R - 30) * cosf(tt), 40, 14, 4, ta, INK, 1, true, PAPER);
-      inked(cv, *F.d96, F, deg(kw), NX, ROW1, INK, PAPER);
-      inked(cv, *F.d96, F, deg(tw), NX, ROW2, INK, PAPER);
+      if (kOk) bar(cv, CX + (R - 30) * sinf(tk), CY - (R - 30) * cosf(tk), 40, 14, 4, ka, AMBER, 1, true, PAPER);
+      if (tOk) bar(cv, CX + (R - 30) * sinf(tt), CY - (R - 30) * cosf(tt), 40, 14, 4, ta, INK, 1, true, PAPER);
+      inked(cv, *F.d96, F, ks, NX, ROW1, INK, PAPER);
+      inked(cv, *F.d96, F, ts, NX, ROW2, INK, PAPER);
       break;
     }
     case Stone: {
-      pointer(cv, R + 12, ka, AMBER, 1.6f);
+      if (kOk) pointer(cv, R + 12, ka, AMBER, 1.6f);
       float t = ta * PI_F / 180, x = CX + (R - 26) * sinf(t), y = CY - (R - 26) * cosf(t);
-      disc(cv, x, y + 1, 5.5f, STONE_HI, 0.7f);
-      disc(cv, x, y, 5.5f, STONE_DARK);
-      engraved(cv, *F.d96, F, deg(kw), NX, ROW1, STONE_DARK, STONE_HI);
-      engraved(cv, *F.d96, F, deg(tw), NX, ROW2, STONE_DARK, STONE_HI);
+      if (tOk) {
+        disc(cv, x, y + 1, 5.5f, STONE_HI, 0.7f);
+        disc(cv, x, y, 5.5f, STONE_DARK);
+      }
+      engraved(cv, *F.d96, F, ks, NX, ROW1, STONE_DARK, STONE_HI);
+      engraved(cv, *F.d96, F, ts, NX, ROW2, STONE_DARK, STONE_HI);
       break;
     }
   }

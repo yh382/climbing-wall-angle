@@ -353,7 +353,7 @@ void calib(Cv& cv, const ast::Fonts& F, const char* name, const char* other, boo
   back(cv);
 }
 
-// ---------- 闲时时钟 ----------
+// ---------- 闲时（没放歌时）显示角度：开关 + 时段（2026-12-01 前是时钟） ----------
 static const float CK_SW_X = 344, CK_SW_Y = 169, CK_PM_XL = 150, CK_PM_XR = 330;   // 加减按钮贴着数字，左边留给返回
 static const float CK_ROW_Y[2] = {266, 356};
 // 0 = 开关；1/2 = 开始时间 −/+；3/4 = 结束时间 −/+
@@ -368,7 +368,7 @@ inline int clockHit(int x, int y) {
 }
 template <class Cv>
 void clock(Cv& cv, const ast::Fonts& F, bool on, int fromHour, int toHour) {
-  title(cv, F, "闲时时钟");
+  title(cv, F, "闲时角度");
   ast::label(cv, *F.t34, F, "没放歌时显示", 196, 180, gray(0.85f));
   ast::capsule(cv, CK_SW_X - 18, CK_SW_Y, CK_SW_X + 18, CK_SW_Y, 15, on ? AMBER : gray(0.25f), 0.95f);
   ast::disc(cv, CK_SW_X + (on ? 18 : -18), CK_SW_Y, 11, on ? PAPER : gray(0.6f));
@@ -420,17 +420,17 @@ void screenRules(Cv& cv, const ast::Fonts& F, int pauseSec, int angleSec, bool c
   auto secs = [](int s) { char b[16]; if (s <= 0) snprintf(b, sizeof b, "一直亮"); else if (s < 60) snprintf(b, sizeof b, "%d 秒", s); else snprintf(b, sizeof b, "%d 分钟", s / 60); return std::string(b); };
   const char* what[3] = {"暂停放歌后", "墙停下后", "没放歌时"};
   std::string val[3] = {secs(pauseSec), secs(angleSec), ""};
-  val[2] = clockOn ? "时钟" : "黑屏";
+  val[2] = clockOn ? "角度" : "黑屏";
   for (int k = 0; k < 3; ++k) {
     int base = (int)SR_Y[k] + 12;
     leftLabel(cv, *F.t34, F, what[k], SR_LX, base, gray(0.85f));
     rightLabel(cv, *F.t34, F, val[k], SR_RX, base, AMBER);
     if (k < 2) ast::capsule(cv, SR_LX, SR_Y[k] + 38, SR_RX, SR_Y[k] + 38, 0.6f, gray(0.22f));
   }
-  if (clockOn) {   // 时钟只在这个时段显示，其余时间黑屏（点第三行进去改时段）
+  if (clockOn) {   // 角度只在这个时段显示，其余时间黑屏（点第三行进去改时段）
     char b[48];
     snprintf(b, sizeof b, "%02d:00–%02d:00 显示，其余时间黑屏", fromHour, toHour);
-    if (!timeOk) snprintf(b, sizeof b, "还不知道时间：连上 Wi‑Fi 才亮");   // 时间要从网上对，没网时钟就一直黑着
+    if (!timeOk) snprintf(b, sizeof b, "还不知道时间：先一直亮");   // 时间要从网上对；没对上时不知道在不在时段里，先一直亮
     ast::label(cv, *F.l24, F, b, 240, (int)SR_Y[2] + 52, timeOk ? gray(0.5f) : AMBER);
   }
   ast::label(cv, *F.l24, F, "点一行改", 240, 438, gray(0.35f));

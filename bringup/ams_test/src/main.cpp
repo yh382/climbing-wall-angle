@@ -30,6 +30,7 @@
 #include "settings_view.h"
 #include "link.h"
 #include "move_detect.h"
+#include "lag_comp.h"
 #include "calib.h"
 #include "board.h"
 #include "wifi_setup.h"
@@ -134,6 +135,10 @@ struct Phone {
   // 被截断时要补读的属性（一次只补一个）
   int pendingEntity = -1, pendingAttr = -1;
   std::string longRead;
+  // 补读排队：切歌快的时候，上一首的补读还没回来，新歌的截断歌名又到了。
+  // want：还要补读哪些（位 0 歌名、位 1 歌手）；truncX：触发补读的那一截；pendingTrunc：正在补读的那一截。
+  uint8_t want = 0;
+  std::string truncTitle, truncArtist, pendingTrunc;
 };
 
 static Phone phones[MAX_PHONES];
@@ -258,6 +263,20 @@ static void closePairing() {
 }
 
 // ---------- 补读被截断的值：写 Entity Attribute，再长读 ----------
+static void requestFullValue(Phone& p, uint8_t entity, uint8_t attr);
+// 排队里还有要补读的就发下一个（一次只能补一个）
+static void requestNext(Phone& p) {
+  if (p.pendingEntity >= 0 || !p.want) return;
+  if (p.want & 1) { p.want &= ~1; p.pendingTrunc = p.truncTitle; requestFullValue(p, ams::ENTITY_TRACK, ams::TRACK_TITLE); }
+  else if (p.want & 2) { p.want &= ~2; p.pendingTrunc = p.truncArtist; requestFullValue(p, ams::ENTITY_TRACK, ams::TRACK_ARTIST); }
+}
+// 补读回来的全文要和当时那一截对得上（开头一样；截断处可能切在汉字中间，比较时去掉最后 3 个字节），
+// 并且这期间屏上存的还是那一截（没换歌）——不然就是上一首的，扔掉
+static bool fullMatches(const std::string& full, const std::string& trunc, const std::string& now) {
+  if (trunc.empty() || now != trunc) return false;
+  size_t k = trunc.size() > 3 ? trunc.size() - 3 : trunc.size();
+  return full.size() >= k && full.compare(0, k, trunc, 0, k) == 0;
+}
 static int onLongRead(uint16_t conn, const struct ble_gatt_error* err, struct ble_gatt_attr* attr, void*) {
   std::lock_guard<std::recursive_mutex> lk(mtx);
   Phone* p = findPhone(conn);
@@ -271,8 +290,16 @@ static int onLongRead(uint16_t conn, const struct ble_gatt_error* err, struct bl
   }
   if (err->status == BLE_HS_EDONE) {
     if (p->pendingEntity == ams::ENTITY_TRACK) {
-      if (p->pendingAttr == ams::TRACK_TITLE) p->title = p->longRead;
-      if (p->pendingAttr == ams::TRACK_ARTIST) p->artist = p->longRead;
+      bool stale = false;
+      if (p->pendingAttr == ams::TRACK_TITLE) {
+        if (fullMatches(p->longRead, p->pendingTrunc, p->title)) p->title = p->longRead;
+        else stale = true;
+      }
+      if (p->pendingAttr == ams::TRACK_ARTIST) {
+        if (fullMatches(p->longRead, p->pendingTrunc, p->artist)) p->artist = p->longRead;
+        else stale = true;
+      }
+      if (stale) Serial.printf("[ams%d] 补读回来的是上一首的（%s），扔掉\n", phoneIndex(p), p->longRead.c_str());
       if (p->pendingAttr == ams::TRACK_DURATION) {
         float v;
         p->duration = (ams::parseFloat(p->longRead, v) && v > 0) ? v : -1;
@@ -285,6 +312,8 @@ static int onLongRead(uint16_t conn, const struct ble_gatt_error* err, struct bl
   }
   p->pendingEntity = p->pendingAttr = -1;
   p->longRead.clear();
+  p->pendingTrunc.clear();
+  requestNext(*p);   // 补读期间又来了截断的新歌名：接着补
   return 0;
 }
 
@@ -295,6 +324,7 @@ static int onEaWritten(uint16_t conn, const struct ble_gatt_error* err, struct b
   if (err->status != 0) {
     Serial.printf("[ams%d] 写 Entity Attribute 失败 status=%d\n", phoneIndex(p), err->status);
     p->pendingEntity = p->pendingAttr = -1;
+    requestNext(*p);
     return 0;
   }
   p->longRead.clear();
@@ -364,8 +394,13 @@ static void handleNotify(Phone& p, const uint8_t* d, size_t n) {
       p.duration = (ams::parseFloat(u.value, v) && v > 0) ? v : -1;
       p.durationMs = millis();
     }
-    if (u.truncated() && (u.attr == ams::TRACK_TITLE || u.attr == ams::TRACK_ARTIST))
-      requestFullValue(p, u.entity, u.attr);
+    if ((u.attr == ams::TRACK_TITLE || u.attr == ams::TRACK_ARTIST) && !p.lyricMode) {
+      uint8_t bit = u.attr == ams::TRACK_TITLE ? 1 : 2;
+      std::string& tr = u.attr == ams::TRACK_TITLE ? p.truncTitle : p.truncArtist;
+      if (u.truncated()) { tr = u.value; p.want |= bit; }
+      else { tr.clear(); p.want &= ~bit; }   // 这次是全的，不用补了
+      requestNext(p);
+    }
   } else if (u.entity == ams::ENTITY_PLAYER) {
     if (u.attr == ams::PLAYER_NAME) {
       if (u.value != p.app) p.lyricMode = false;
@@ -765,6 +800,7 @@ static int16_t spanL[480], spanR[480];         // 每行文字层非 0 的范围
 static const uint32_t STABLE_MS = 1000;        // 歌名稳定这么久才显示
 static const uint32_t LOST_KEEP_MS = 3000;     // 手机断开后还亮多久
 static const uint32_t FADE_IN_MS = 400, FADE_SWAP_MS = 300, FADE_OUT_MS = 1200;
+static const uint32_t ANGLE_OUT_MS = 150, ANGLE_IN_MS = 150;   // 切到角度画面：原来的画面淡出 0.15 秒，角度淡入 0.15 秒（实际用时，不管亮度多少）
 static const uint32_t COVER_FADE_MS = 1500;    // 封面到了以后从“算的颜色”过渡到封面
 
 static text::Font fontTitle, fontArtist, fontDigits, fontD170, fontD96, fontL24;
@@ -781,6 +817,7 @@ static uint16_t idlePal[64 * idle::GRAIN_LEVELS];
 static const int idleLook = 0;                       // idle::LOOKS 里的“暖阳”（2026-11-27 用户在真屏上挑的）
 static bool idleReady = false;
 static const uint32_t IDLE_FADE_MS = 1500;
+static const bool IDLE_CLOCK = false;   // 闲时时钟（树影 + 时间）：2026-12-01 起闲时改显示角度（见 idleAngle），时钟不再用
 static const music::Geometry geo;
 static uint8_t* textAlpha = nullptr;   // 只有文字，换歌时画一次
 static uint8_t* alpha = nullptr;       // 文字 + 进度弧，每秒更新
@@ -1105,6 +1142,17 @@ static Shown pickTarget(uint32_t now) {
     if (!lostAtMs) lostAtMs = now;
     if (now - lostAtMs < LOST_KEEP_MS) return shown;
   }
+  // 要撤掉歌名了：打一行为什么（“放着歌却回到时间”时看这一行）
+  static uint32_t whyMs = 0;
+  if (now - whyMs > 5000) {
+    whyMs = now;
+    if (!alive) Serial.printf("[screen] 撤歌名：手机 %d 蓝牙断了 %u 秒\n", shown.phone, (unsigned)((now - lostAtMs) / 1000));
+    else if (p.title != shown.title)
+      Serial.printf("[screen] 撤歌名：歌名变了（%s → %s，%s，变了 %u ms）\n", shown.title.c_str(), p.title.c_str(),
+                    validTitle(p.title) ? "有效" : "无效/载入中", (unsigned)(now - p.titleChangedMs));
+    else Serial.printf("[screen] 撤歌名：手机说没在放（状态 %d），已经 %u 秒（设置里是 %d 秒）\n", (int)p.pb.state,
+                       (unsigned)((now - p.pausedAtMs) / 1000), cfg.pauseSec);
+  }
   return t;
 }
 
@@ -1206,19 +1254,19 @@ static void pollTouch(uint32_t now) {
 }
 
 // ---------- 角度画面（演示）：四种 Tensio 风格，见 angle_style.h ----------
-struct AngleShown { float ka = -999, ta = -999; int kw = 0, tw = 0, style = -1; bool dual = false; };
+struct AngleShown { float ka = -999, ta = -999; int kw = 0, tw = 0, style = -1; bool dual = false, kOk = true, tOk = true; };
 static AngleShown lastAng;
 static int angSame = 0;   // 两张缓冲都已经是这张图了就不再画
 
-static void renderAngle(uint32_t now, float ka, int kw, float ta, int tw) {
+static void renderAngle(uint32_t now, float ka, int kw, float ta, int tw, bool kOk = true, bool tOk = true) {
   static uint32_t lastFrame = 0;
   if (now - lastFrame < FRAME_MIN_MS) return;
   // 画面没变（角度变化 < 0.05°、整数没变）就不重画：省掉 PSRAM 读写
   bool same = fabsf(ka - lastAng.ka) < 0.05f && kw == lastAng.kw && lastAng.style == demo.style && lastAng.dual == demo.dual &&
-              (!demo.dual || (fabsf(ta - lastAng.ta) < 0.05f && tw == lastAng.tw));
+              kOk == lastAng.kOk && tOk == lastAng.tOk && (!demo.dual || (fabsf(ta - lastAng.ta) < 0.05f && tw == lastAng.tw));
   if (same && angSame >= 2) return;
   angSame = same ? angSame + 1 : 1;
-  lastAng = {ka, ta, kw, tw, demo.style, demo.dual};
+  lastAng = {ka, ta, kw, tw, demo.style, demo.dual, kOk, tOk};
   lastFrame = now;
   uint32_t t0 = millis();
   waitBackFree();
@@ -1227,7 +1275,7 @@ static void renderAngle(uint32_t now, float ka, int kw, float ta, int tw) {
   if (angleBase) pacedCopy(fb, angleBase, bytes);
   else pacedClear(fb, bytes);
   Fb565 cv{fb};
-  if (demo.dual) ast::dualDynamic(cv, demo.style, ka, kw, ta, tw, angleFonts);
+  if (demo.dual) ast::dualDynamic(cv, demo.style, ka, kw, ta, tw, angleFonts, kOk, tOk);
   else ast::singleDynamic(cv, demo.style, ka, kw, angleFonts);
   present();
   ++frames;
@@ -1286,8 +1334,10 @@ struct Live {
   bool moving = false, everMoved = false;
   bool maybe = false;          // 先亮了（动了一点，还没确认是在调）
   MoveDetect det;
+  LagComp lag;                 // 在调时补传感器 1 秒平均的滞后（见 lag_comp.h）
 };
 static Live live[board::CH_N];
+static const uint32_t GAP_KEEP_MS = 8000;   // 在调的时候信号断了：角度画面最多再撑这么久（屏 1 实测会整段 2–5 秒收不到）
 static int lastMovedCh = 0;   // 最近动过的是哪面墙（串口校准、单墙画面用）
 static void updateLive(uint32_t now) {
   for (int c = 0; c < board::CH_N; ++c) {
@@ -1299,15 +1349,16 @@ static void updateLive(uint32_t now) {
     if (rxNew[c]) { p = rxPkt[c]; rxNew[c] = false; got = true; }
     portEXIT_CRITICAL(&rxMux);
     if (got && p.valid) {
-      if (!L.has && now - L.rxMs > 6000) { L.det.reset(); L.moving = false; L.maybe = false; }   // 断了很久才清空；换歌查封面断几秒不算
+      if (!L.has && now - L.rxMs > GAP_KEEP_MS) { L.det.reset(); L.lag.reset(); L.moving = false; L.maybe = false; }   // 断了很久才清空；换歌查封面断几秒不算
       L.has = true;
       L.rxMs = now;
       L.raw = p.raw;
-      L.angle = cfg.cal[c].apply(p.raw);
+      L.lag.add(p.raw, now);
       int e = L.det.add(p.raw, now);
+      L.angle = cfg.cal[c].apply(L.lag.apply(p.raw, now, L.det.moving || L.det.maybe));   // 在调：补上滞后；停着：原样
       if (e == 2) { L.maybe = L.everMoved = true; lastMovedCh = c; Serial.printf("[live] %s 好像在动，先亮（%.1f°）\n", nm, L.angle); }
       if (e == 1) { L.maybe = false; L.moving = L.everMoved = true; lastMovedCh = c; Serial.printf("[live] %s 在调（%.1f°）\n", nm, L.angle); }
-      if (e == -1) { L.moving = false; L.stoppedMs = now; Serial.printf("[live] %s 停在 %.1f°\n", nm, L.angle); }
+      if (e == -1) { L.moving = false; L.maybe = false; L.stoppedMs = now; Serial.printf("[live] %s 停在 %.1f°\n", nm, L.angle); }
       if (e == -2) { L.maybe = false; Serial.printf("[live] %s 没在调（多半是有人压了墙），淡出\n", nm); }
     }
     if (L.has && now - L.rxMs > 3000) { L.has = false; Serial.printf("[live] %s 没信号\n", nm); }   // 换歌查封面时无线会被占 2–4 秒
@@ -1324,30 +1375,62 @@ static bool anyPlaying() {   // 有手机在放歌
 }
 static bool chShow(int c, uint32_t now) {
   const Live& L = live[c];
-  if (!L.has || !L.everMoved) return false;
-  if (L.moving || L.maybe) return true;
+  if (!L.everMoved) return false;
+  if (L.moving || L.maybe) return L.has || now - L.rxMs < GAP_KEEP_MS;   // 在调时信号断一会儿不收画面（数字停在最后收到的）
+  if (!L.has) return false;
   if (cfg.angleSec <= 0) return !anyPlaying();   // 一直亮：直到有歌在放
   return now - L.stoppedMs < (uint32_t)cfg.angleSec * 1000;
 }
-static bool liveShow(uint32_t now) {
+static bool activeShow(uint32_t now) {   // 墙在调 / 刚调完：角度画面亮（调角度亮度）
   for (int c = 0; c < board::CH_N; ++c) if (chShow(c, now)) return true;
   return false;
 }
+// 歌名画面该亮着：有歌在放，或者暂停了还没过“暂停放歌后”那个时间
+static bool songWanted(uint32_t now) {
+  if (anyPlaying()) return true;
+  if (!shown.has) return false;
+  if (cfg.pauseSec <= 0) return true;
+  std::lock_guard<std::recursive_mutex> lk(mtx);
+  const Phone& p = phones[shown.phone];
+  return p.stage == Stage::Ready && now - p.pausedAtMs < (uint32_t)cfg.pauseSec * 1000;
+}
+// 闲时（没放歌）一直显示角度（屏 1：K、T 两行），代替原来的时钟。设置里“没放歌时”关掉就黑屏；
+// 对过时就只在设置的时段里亮，还没对时（没 Wi‑Fi）先一直亮。哪面墙都没信号也黑屏。
+static const uint32_t IDLE_NOSIG_MS = 120000;
+static bool idleAngle(uint32_t now) {
+  if (!cfg.idleOn || songWanted(now)) return false;
+  time_t t = time(nullptr);
+  if (t >= 1700000000) {
+    struct tm tm;
+    localtime_r(&t, &tm);
+    if (tm.tm_hour < cfg.idleFrom || tm.tm_hour >= cfg.idleTo) return false;
+  }
+  // 信号：要进角度画面得有一面墙有信号；已经在显示了，断信号 IDLE_NOSIG_MS 内接着显示（数字写“--”），
+  // 免得 Wi‑Fi 在各信道找路由器、传感器的包时有时无的时候，画面亮一下黑一下、还每次换风格
+  for (int c = 0; c < board::CH_N; ++c) {
+    if (live[c].has) return true;
+    if (mode == Mode::Angle && live[c].rxMs && now - live[c].rxMs < IDLE_NOSIG_MS) return true;
+  }
+  return false;
+}
+static bool liveShow(uint32_t now) { return activeShow(now) || idleAngle(now); }
 static int angleCh = 0;   // 单墙画面显示的是哪面墙
+static uint32_t angleExitMs = 0;   // 上次退出角度画面的时间
 
 static void updateAngle(uint32_t now) {
-  if (mode != Mode::Angle) {          // 先把歌名 / 闲时画面淡到黑
+  if (mode != Mode::Angle) {          // 先把歌名 / 闲时画面淡到黑（快：约 0.2 秒），再淡入角度（0.4 秒）
     if (level > 0) {
-      fadeTo(0, (uint32_t)(FADE_SWAP_MS / MUSIC_LEVEL));
+      float from = mode == Mode::Idle ? cfg.blIdle : MUSIC_LEVEL;   // fadeTo 的时间是“满亮度”要多久，按起点亮度折算成实际 0.15 秒
+      fadeTo(0, (uint32_t)(ANGLE_OUT_MS / std::max(0.05f, from)));
       if (mode == Mode::Idle) renderIdle(now);
       else if (shown.has) renderFrame(now);
       return;
     }
     mode = Mode::Angle;
     if (!demo.active) {   // 墙真的在动（不是演示）：这次调整挑一种风格
-      demo.style = pickStyle();
-      // 屏 1 两面墙都有信号：上下两行（K、T）；只有一面有信号：单墙，显示动的那面
-      demo.dual = board::CH_N == 2 && live[0].has && live[1].has;
+      if (!angleExitMs || now - angleExitMs > 60000) demo.style = pickStyle();   // 刚退出一会儿又进来（放歌间隙、信号时有时无）：风格不换
+      // 屏 1 一直上下两行（K、T），没信号的那面写“--”
+      demo.dual = board::CH_N == 2;
       angleCh = lastMovedCh;
       Serial.printf("[live] 风格：%s%s\n", ast::styleName(demo.style), demo.dual ? "，两行" : "");
     }
@@ -1379,18 +1462,29 @@ static void updateAngle(uint32_t now) {
     Serial.printf("[screen] 角度画面（%s%s%s）\n", ast::styleName(demo.style), demo.dual ? "，两行" : "", overCover ? "，叠在封面上" : "");
   }
   float ka, ta = 0;
-  bool done;
+  int kdir = 0, tdir = 0;   // 在调的方向：数字“到了才跳”（dial::Whole）
+  bool kOk = true, tOk = true;   // 有没有信号（在调时断一会儿也算有，数字停在最后收到的）
+  bool done, active = true;
   if (demo.active) done = demoAngles(now, ka, ta);
   else {
-    if (demo.dual) { ka = live[0].angle; ta = live[1].angle; }
-    else ka = live[angleCh].angle;
-    done = !liveShow(now);
+    auto ok = [&](int c) { return live[c].has || ((live[c].moving || live[c].maybe) && now - live[c].rxMs < GAP_KEEP_MS); };
+    if (demo.dual) { ka = live[0].angle; ta = live[1].angle; kdir = live[0].det.dir(); tdir = live[1].det.dir(); kOk = ok(0); tOk = ok(1); }
+    else { ka = live[angleCh].angle; kdir = live[angleCh].det.dir(); }
+    active = activeShow(now);
+    done = !active && !idleAngle(now);
   }
-  int kw = demoWhole.update(ka), tw = demoWholeT.update(ta);
-  renderAngle(now, ka, kw, ta, tw);
-  if (!done) { fadeTo(ast::lightBg(demo.style) ? cfg.blAngle * LIGHT_LEVEL : cfg.blAngle, FADE_IN_MS); return; }
+  int kw = demoWhole.update(ka, kdir), tw = demoWholeT.update(ta, tdir);
+  renderAngle(now, ka, kw, ta, tw, kOk, tOk);
+  if (!done) {
+    float bl = active ? cfg.blAngle : cfg.blIdle;   // 在调：调角度亮度；闲着：闲时亮度
+    float goal = ast::lightBg(demo.style) ? bl * LIGHT_LEVEL : bl;
+    if (goal >= level) fadeTo(goal, (uint32_t)(ANGLE_IN_MS / std::max(0.05f, goal)));   // 变亮：实际 0.15 秒
+    else fadeTo(goal, IDLE_FADE_MS);                                                     // 调完变暗：慢一点
+    return;
+  }
   fadeTo(0, FADE_OUT_MS);
   if (level > 0) return;
+  angleExitMs = now;
   // 淡完了：回到歌名。还是同一首就接着放（封面、字都不重来，免得又从“算的颜色”过渡一遍）；换了歌走正常换歌流程
   demo.active = false;
   mode = Mode::Music;
@@ -1839,7 +1933,7 @@ static void updateScreen(uint32_t now) {
       shown.duration = target.duration;
       fadeTo(MUSIC_LEVEL, (uint32_t)(FADE_IN_MS / MUSIC_LEVEL));
       renderFrame(now);
-    } else if (level <= 0 && idleReady && idleClockText(hm)) {
+    } else if (IDLE_CLOCK && level <= 0 && idleReady && idleClockText(hm)) {
       mode = Mode::Idle;               // 黑着、没歌：换成闲时树影
       realignPanel("闲时");
       Serial.println("[screen] 闲时画面");

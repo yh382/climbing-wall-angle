@@ -3,23 +3,28 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <functional>
+#ifndef SENSOR_TAU
+#define SENSOR_TAU 1.0   // 传感器 tilt.h 的平均时间常数（秒）
+#endif
 #include "../src/move_detect.h"
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("失败：" __VA_ARGS__); printf("\n"); ++fails; } } while (0)
 
 struct Result { int starts = 0, stops = 0, earlies = 0, cancels = 0; double firstStart = -1, lastStop = -1, firstEarly = -1, earlyAt = -1, maxFlash = 0; };
 // truth(t 秒) → 角度；跑 secs 秒
+static std::function<bool(double)> lost;   // lost(t) 为真：这个包丢了（模拟信号差）
 static Result run(std::function<double(double)> truth, double secs, unsigned seed = 1) {
   srand(seed);
   MoveDetect m;
   Result r;
   double f = truth(0);
-  const double k = 0.1 / 1.1;
+  const double k = 0.1 / (SENSOR_TAU + 0.1);   // 传感器的平均（一阶低通，时间常数 SENSOR_TAU 秒，10 Hz 出数）
   for (int i = 0; i * 0.1 <= secs; ++i) {
     double t = i * 0.1;
     double avg = 0;   // 50 Hz 的 5 个样本平均
     for (int j = 0; j < 5; ++j) avg += truth(t - 0.08 + 0.02 * j) + ((rand() % 1000) / 1000.0 - 0.5) * 0.1;
     f += k * (avg / 5 - f);
+    if (lost && lost(t)) continue;
     int e = m.add((float)f, (uint32_t)(t * 1000) + 5000);
     if (e == 1) { ++r.starts; if (r.firstStart < 0) r.firstStart = t; }
     if (e == 2) { ++r.earlies; r.earlyAt = t; if (r.firstEarly < 0) r.firstEarly = t; }
@@ -92,6 +97,23 @@ int main() {
       double early = r.firstEarly >= 0 ? r.firstEarly : r.firstStart;
       CHECK(early - 10 <= (v < 0.2 ? 5.5 : v < 0.4 ? 3.5 : 2.5), "%.2f°/秒：开动后 %.1f 秒才亮（太慢）", v, early - 10);
       CHECK(r.cancels == 0, "%.2f°/秒：真的在调却取消了 %d 次（画面会闪）", v, r.cancels);
+    }
+    // 信号差（屏 1 实测）：随机丢一半包，还有 2–5 秒整段收不到；0.27 / 0.32 / 1°/秒都要一直亮到停（不能中途取消）
+    for (double v : {0.27, 0.32, 1.0}) {
+      for (unsigned sd = 1; sd <= 20; ++sd) {
+        srand(sd * 97);
+        double gaps[8][2];
+        for (int g = 0; g < 8; ++g) { double a = 10 + (20 / v) * (rand() % 1000) / 1000.0; gaps[g][0] = a; gaps[g][1] = a + 2 + 3 * (rand() % 1000) / 1000.0; }
+        unsigned st = sd * 13;
+        lost = [&, st](double t) mutable {
+          for (auto& g : gaps) if (t >= g[0] && t < g[1]) return true;
+          st = st * 1103515245u + 12345u;
+          return (st >> 16) % 2 == 0;
+        };
+        Result r = run([&](double t) { return ramp(t, 10, 20, 40, v); }, 10 + 20 / v + 15, sd);
+        lost = nullptr;
+        CHECK(r.cancels == 0 && r.stops >= 1, "信号差 %.2f°/秒（第 %u 组）：取消 %d 次、停下 %d 次", v, sd, r.cancels, r.stops);
+      }
     }
     // 调的时候有人在晃：1°/秒 + 3 Hz ±2°
     Result r = run([](double t) { return ramp(t, 10, 20, 40, 1) + 2 * sin(2 * M_PI * 3 * t); }, 50);

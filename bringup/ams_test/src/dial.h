@@ -19,12 +19,23 @@ struct View {
   float climber = -1;  // −1 不画；0–1 小点在墙线上的位置（0 底，1 顶）
 };
 
-// 整数角度带回差：和当前显示值差超过 0.6° 才变，避免在 39.5 附近来回跳
+// 整数角度带回差：和当前显示值差超过 0.6° 才变，避免在 39.5 附近来回跳。
+// dir：墙在调时的方向（+1 往大调，−1 往小调，0 停着）。在调的时候“到了才跳”：往大调时到 30.0 才显示 30、往小调时降到 30.0 才显示 30，
+// 盯着屏看到 30 就松手，墙就在 30°（四舍五入的话 29.5 就显示 30，松手时差了半度）。往回晃不超过 0.6° 不往回跳。
 struct Whole {
   bool has = false;
   int v = 0;
-  int update(float a) {
-    if (!has || fabsf(a - v) > 0.6f) { v = (int)lroundf(a); has = true; }
+  int update(float a, int dir = 0) {
+    if (!has) { v = (int)lroundf(a); has = true; return v; }
+    if (dir > 0) {
+      int f = (int)floorf(a + 0.001f);
+      if (f > v) v = f;
+      else if (a < v - 0.6f) v = (int)lroundf(a);
+    } else if (dir < 0) {
+      int c = (int)ceilf(a - 0.001f);
+      if (c < v) v = c;
+      else if (a > v + 0.6f) v = (int)lroundf(a);
+    } else if (fabsf(a - v) > 0.6f) v = (int)lroundf(a);
     return v;
   }
 };

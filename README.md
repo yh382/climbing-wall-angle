@@ -112,8 +112,8 @@ esptool --chip esp32s3 --port <屏的串口> -b 921600 write_flash 0x610000 data
 
 | 路径 | 内容 |
 |---|---|
-| `bringup/ams_test/` | **屏的程序**（名字是历史原因，现在就是正式在用的版本）。`src/main.cpp` 主循环；`board.h` 谁归谁；`link.h` 数据包；`move_detect.h` 判断墙在调；`angle_style.h`、`idle_view.h`、`settings_view.h`、`music_view.h` 画面；`ble_hid.*`、`ams_parse.h` iPhone 蓝牙；`wifi_setup.*` 扫码换 Wi‑Fi；`cover.*` 查封面 |
-| `bringup/ams_test/host/` | 电脑上跑的测试（数据包、墙在调的判断、歌名匹配），`clang++ -std=c++17 host/test_move.cpp && ./a.out` |
+| `bringup/ams_test/` | **屏的程序**（名字是历史原因，现在就是正式在用的版本）。`src/main.cpp` 主循环；`board.h` 谁归谁；`link.h` 数据包；`move_detect.h` 判断墙在调；`lag_comp.h` 在调时补传感器 1 秒平均的滞后；`angle_style.h`、`idle_view.h`、`settings_view.h`、`music_view.h` 画面；`ble_hid.*`、`ams_parse.h` iPhone 蓝牙；`wifi_setup.*` 扫码换 Wi‑Fi；`cover.*` 查封面 |
+| `bringup/ams_test/host/` | 电脑上跑的测试（数据包、墙在调的判断、补滞后和数字跳点、校准、歌名匹配），`clang++ -std=c++17 host/test_move.cpp && ./a.out` |
 | `bringup/sensor_sim/` | **传感器的程序**。`src/tilt.h` 加速度 → 角度（带电脑测试 `host/test_tilt.cpp`）；没接 GY-521 时发模拟的墙，方便只测无线 |
 | `bringup/design/` | 效果图：电脑上用和屏上同一份画图代码出图，先挑样式再烧（`make_sheet.py` 拼大图） |
 | `bringup/lcd_test/`、`c3_test/` | 最早的点亮测试 |

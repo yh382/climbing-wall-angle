@@ -22,8 +22,13 @@ struct MoveDetect {
   // “先亮”：离停的位置 > EARLY_DEG，并且最近两段（每段 EARLY_SEG_MS，每点往前 EARLY_WIN_MS 平均）都朝同一个方向变了 > EARLY_STEP
   // → 先把角度画面亮出来（maybe）；之后按上面的严格条件确认。CONFIRM_MS 内没确认、或者已经不动了（CANCEL_MS 内变得 < CANCEL_DEG）、
   // 或者方向反了 → 取消（多半是有人发力压了墙），马上淡出；取消后 COOLDOWN_MS 内不再“先亮”（免得墙弹回来又闪一次）。
-  static constexpr float EARLY_DEG = 0.25f, EARLY_STEP = 0.03f, CANCEL_DEG = 0.12f;
-  static constexpr uint32_t EARLY_SEG_MS = 300, EARLY_WIN_MS = 300, CONFIRM_MS = 7000, CANCEL_MS = 1500, COOLDOWN_MS = 4000;
+  static constexpr float EARLY_DEG = 0.2f, EARLY_STEP = 0.025f, CANCEL_DEG = 0.12f;
+  static constexpr uint32_t EARLY_SEG_MS = 250, EARLY_WIN_MS = 250, CONFIRM_MS = 7000, CANCEL_MS = 1500, COOLDOWN_MS = 4000;
+  // 信号差、包断断续续时严格确认可能一直凑不齐数。到了 CONFIRM_MS 还没确认，但最近 PROG_MS 一直朝同一个方向走了 > PROG_DEG，
+  // 就接着亮（有人压墙是压下去就不动了，不会一直往一个方向走）。这样先亮了很久、离停的位置也超过 START_DEG 以后才停，
+  // 就当成真的调完了（返回 −1，像确认过的一样再亮几秒），不是“取消”。
+  static constexpr uint32_t PROG_MS = 3000;
+  static constexpr float PROG_DEG = 0.3f;
 
   float hist[N];
   uint32_t histMs[N];
@@ -34,6 +39,13 @@ struct MoveDetect {
   float maybeSign = 0;
 
   void reset() { count = 0; has = false; moving = false; maybe = false; cancelMs = 0; }
+
+  // 在调的方向：+1 往大、−1 往小，没在调 0
+  int dir() const {
+    if (maybe) return maybeSign > 0 ? 1 : -1;
+    if (moving && count) return hist[(head - 1 + N) % N] - ref > 0 ? 1 : -1;
+    return 0;
+  }
 
   // now 毫秒以前最近的一个读数（找不到返回 false）
   bool at(uint32_t now, uint32_t ago, float& v) const {
@@ -62,7 +74,7 @@ struct MoveDetect {
     return true;
   }
 
-  // 返回 2 = 先亮（可能在调），1 = 确认在调，-1 = 停下，-2 = 取消（先亮了但其实没在调），0 = 没变化
+  // 返回 2 = 先亮（可能在调），1 = 确认在调，-1 = 停下（确认过的，或先亮了一直走、没凑齐数确认），-2 = 取消（先亮了但其实没在调），0 = 没变化
   int add(float raw, uint32_t now) {
     hist[head] = raw;
     histMs[head] = now;
@@ -87,8 +99,13 @@ struct MoveDetect {
                      avgAt(now, CANCEL_MS, y, EARLY_WIN_MS) && fabsf(x - y) < CANCEL_DEG;
       bool reversed = (raw - ref) * maybeSign < 0;
       if (strict(raw, now)) { maybe = false; moving = true; startMs = now; return 1; }
-      if (stopped || reversed || (int32_t)(now - maybeMs) > (int32_t)CONFIRM_MS) {
-        maybe = false; cancelMs = now; ref = raw; return -2;
+      bool late = (int32_t)(now - maybeMs) > (int32_t)CONFIRM_MS;
+      if (late && !stopped && !reversed && at(now, PROG_MS, x) && maybeSign * (raw - x) > PROG_DEG) return 0;   // 还在往一个方向走：接着亮
+      if (stopped || reversed || late) {
+        bool done = late && !reversed && fabsf(raw - ref) > START_DEG;   // 一直走了 7 秒多、走了 1° 以上：是真的调了
+        maybe = false; ref = raw;
+        if (done) return -1;
+        cancelMs = now; return -2;
       }
       return 0;
     }
