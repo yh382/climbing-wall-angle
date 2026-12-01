@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 #include "text.h"
 
@@ -493,6 +494,53 @@ void dualBig(Cv& cv, bool dark, float ka, int kw, float ta, int tw, const text::
     label(cv, big, F, s, numL + w / 2.0f, (int)r.base, num, 1, BIG_TRACK, true);
     if (r.ok) arc(cv, numL + w + 8 + ringR, r.base - capH + ringR, ringR, 0, 359.9f, ringW / 2, num);
   }
+}
+
+// ---------- 单墙·大字（屏 2，2026-12-01）：一个特大粗数字 + 细圈 °，下面 Tensio logo ----------
+// 大粗字库最大只能到 160 号（字形偏移是 int8），单墙要更大：把字形解到缓冲里双线性放大再画。
+inline std::vector<uint8_t>& glyphBuf() { static std::vector<uint8_t> b; return b; }
+template <class Cv>
+void scaledText(Cv& cv, const text::Font& f, const std::string& s, float left, float base, float sc, int track, Col col) {
+  int cell = digitCell(f);
+  float x = left;
+  for (uint32_t c : text::decodeUtf8(s)) {
+    text::Glyph g;
+    int a = isDigit(c) ? cell : f.advance(c);
+    if (f.find(c, g) && g.w && g.h) {
+      auto& buf = glyphBuf();
+      buf.assign(g.w * g.h, 0);
+      text::forEachPixel(g, [&](int i, int j, int v) { buf[j * g.w + i] = v; });
+      float gx = x + (isDigit(c) ? (cell - g.adv) / 2.f : 0) * sc + g.ox * sc, gy = base + g.oy * sc;
+      int X0 = (int)floorf(gx), X1 = (int)ceilf(gx + g.w * sc), Y0 = (int)floorf(gy), Y1 = (int)ceilf(gy + g.h * sc);
+      auto at = [&](int i, int j) { return (i < 0 || j < 0 || i >= g.w || j >= g.h) ? 0 : buf[j * g.w + i]; };
+      for (int Y = Y0; Y < Y1; ++Y)
+        for (int X = X0; X < X1; ++X) {
+          float u = (X + 0.5f - gx) / sc - 0.5f, v = (Y + 0.5f - gy) / sc - 0.5f;
+          int i = (int)floorf(u), j = (int)floorf(v);
+          float fu = u - i, fv = v - j;
+          float val = (at(i, j) * (1 - fu) + at(i + 1, j) * fu) * (1 - fv) + (at(i, j + 1) * (1 - fu) + at(i + 1, j + 1) * fu) * fv;
+          if (val > 0.05f) cv.blend(X, Y, col, val / 15.f);
+        }
+    }
+    x += (a + track) * sc;
+  }
+}
+static const float SB_LOGO_Y = 420, SB_LOGO_S = 44, SB_MAX_SCALE = 1.55f, SB_MAX_W = 360;
+template <class Cv>
+void singleBigStatic(Cv& cv, bool dark) { dualBigStatic(cv, dark, SB_LOGO_Y, SB_LOGO_S); }
+template <class Cv>
+void singleBig(Cv& cv, bool dark, int whole, const text::Font& big, bool ok = true) {
+  Col num = dark ? gray(0.97f) : INK;
+  text::Glyph g8;
+  float capH = big.find('8', g8) ? -g8.oy : 110;
+  std::string s = ok ? std::to_string(whole) : "--";
+  float ring0 = ok ? 8 + capH * 0.22f : 0;           // ° 占的宽度（没放大时）
+  float w0 = textW(big, s, BIG_TRACK), sc = std::min(SB_MAX_SCALE, SB_MAX_W / std::max(w0 + ring0, 1.f));   // 连 ° 一起放得下
+  float w = w0 * sc, cap = capH * sc, ringR = cap * 0.11f, ringW = cap * 0.045f;
+  float base = 236 + cap / 2;                         // 数字竖着居中在 236（下面留给 logo）
+  float left = std::min(240 - w / 2, 240 + SB_MAX_W / 2 - w - ring0 * sc);   // 数字本身居中，° 挂在右边；太宽就整体左挪
+  scaledText(cv, big, s, left, base, sc, BIG_TRACK, num);
+  if (ok) arc(cv, left + w + 8 * sc + ringR, base - cap + ringR, ringR, 0, 359.9f, ringW / 2, num);
 }
 
 template <class Cv>

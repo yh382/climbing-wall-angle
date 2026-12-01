@@ -1279,6 +1279,7 @@ static void renderAngle(uint32_t now, float ka, int kw, float ta, int tw, bool k
   Fb565 cv{fb};
   if (demo.dual && angleFonts.big) ast::dualBig(cv, !ast::lightBg(demo.style), ka, kw, ta, tw, *angleFonts.big, angleFonts, kOk, tOk);
   else if (demo.dual) ast::dualDynamic(cv, demo.style, ka, kw, ta, tw, angleFonts, kOk, tOk);
+  else if (angleFonts.big) ast::singleBig(cv, !ast::lightBg(demo.style), kw, *angleFonts.big, kOk);
   else ast::singleDynamic(cv, demo.style, ka, kw, angleFonts);
   present();
   ++frames;
@@ -1437,8 +1438,8 @@ static void updateAngle(uint32_t now) {
       angleCh = lastMovedCh;
       Serial.printf("[live] 风格：%s%s\n", ast::styleName(demo.style), demo.dual ? "，两行" : "");
     }
-    bool bigDual = demo.dual && angleFonts.big;
-    if (bigDual) demo.style = ast::lightBg(demo.style) ? ast::Paper : ast::Instrument;   // 大字两行只有两种：黑底、纸色底
+    bool bigDual = demo.dual && angleFonts.big, bigSingle = !demo.dual && angleFonts.big;
+    if (bigDual || bigSingle) demo.style = ast::lightBg(demo.style) ? ast::Paper : ast::Instrument;   // 大字只有两种：黑底、纸色底
     demoWhole = dial::Whole();
     demoWholeT = dial::Whole();
     // 刚才在放歌：用最后那一帧的封面背景（不带字），压得更暗，黑底的两种风格叠在上面
@@ -1451,7 +1452,7 @@ static void updateAngle(uint32_t now) {
     memset(fbs[0], 0, geo.N * geo.N * 2);   // 屏这时是黑的（背光 0），两张都清掉
     memset(fbs[1], 0, geo.N * geo.N * 2);
     // 底图：背景（亮底 / 压暗封面 / 黑）+ 这个风格不动的部分，这次调整只画一次
-    bool overCover = haveDim && !ast::lightBg(demo.style) && !bigDual;   // 大字两行要看得清：不叠封面，纯黑底
+    bool overCover = haveDim && !ast::lightBg(demo.style) && !bigDual && !bigSingle;   // 大字要看得清：不叠封面，纯黑底
     if (angleBase) {
       uint32_t t0 = millis();
       uint16_t* src = demo.style == ast::Paper ? bgLight[0] : demo.style == ast::Stone ? bgLight[1] : (overCover ? bgDim : nullptr);
@@ -1459,6 +1460,7 @@ static void updateAngle(uint32_t now) {
       else memset(angleBase, 0, geo.N * geo.N * 2);
       Fb565 cv{angleBase};
       if (bigDual) ast::dualBigStatic(cv, !ast::lightBg(demo.style));   // 大字两行：不动的只有下面的 Tensio logo
+      else if (bigSingle) ast::singleBigStatic(cv, !ast::lightBg(demo.style));   // 单墙大字：同上（不写墙名）
       else if (demo.dual) ast::dualStatic(cv, demo.style, angleFonts);
       else ast::singleStatic(cv, demo.style, angleFonts, demo.active ? board::CHANNELS[0].name : board::CHANNELS[angleCh].name);
       Serial.printf("[angle] 底图 %u ms\n", (unsigned)(millis() - t0));
@@ -1475,7 +1477,7 @@ static void updateAngle(uint32_t now) {
   else {
     auto ok = [&](int c) { return live[c].has || ((live[c].moving || live[c].maybe) && now - live[c].rxMs < GAP_KEEP_MS); };
     if (demo.dual) { ka = live[0].angle; ta = live[1].angle; kdir = live[0].det.dir(); tdir = live[1].det.dir(); kOk = ok(0); tOk = ok(1); }
-    else { ka = live[angleCh].angle; kdir = live[angleCh].det.dir(); }
+    else { ka = live[angleCh].angle; kdir = live[angleCh].det.dir(); kOk = ok(angleCh); }
     active = activeShow(now);
     done = !active && !idleAngle(now);
   }
