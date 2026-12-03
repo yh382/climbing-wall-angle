@@ -21,24 +21,28 @@ SEAT = GZ+.7+TAPE                   # 后座托玻璃的那一面
 # ---- 后座 ----
 B_R, B_T = 53.3, 15.0               # 后座外半径（裙边里留 0.2）、背面 z
 RIM_IN = 48.3                       # 前沿围住玻璃：Ø96.6（玻璃 95.86）
-HOLE_R = 37.5                       # 让屏模组穿过去
-NOTCH_X, NOTCH_R = 22.0, 48.0       # 底部给排线的缺口
+HOLE_R = 39.0                       # 让屏模组穿过去：模组 Ø73，单边留 2.5（原 1.0）。屏背后的模组和玻璃本身就不同心，这里只管粘得住，不靠它定位
+NOTCH_X, NOTCH_R = 23.0, 49.0       # 底部给排线/下舌的缺口：下舌 ±20.4，单边留 2.6（原 1.6），同样是让模组偏心
 CAV_Z = 7.0                         # 背腔 Ø98（USB 口旁 Ø101）从这里开始；插头最前 7.46
 SLW, SLZ = 4.0, 7.5                 # 出线槽半宽、槽底（宽 8、深 7.5，粗一点的线也能压进去）
 # ---- 充电口（UART，背面看右下 -45°）----
-OPEN_A0, OPEN_A1, OPEN_Z = -86.0, -30.0, 6.0   # 后座右下角整段墙去掉（-86°→-30°，z 6 起），插头能直着插拔，线顺着走到出线槽；前圈裙边盖住，外面看不到
+OPEN_A0, OPEN_A1, OPEN_Z = -103.0, -30.0, 6.0  # 后座右下角一个大敞口（257°→330°，z 6 起）：插头直插拔、线也从这出，不再单设窄出线槽；左下磁铁在 238°，离左缘很远；前圈裙边盖住，外面看不到
 BREC_W, BREC_D = 12.0, 1.5          # 底座正面在插头后面挖浅坑：±12°、深 1.5（厚插头不顶底座）
 # ---- 卡扣 ----
 LUG_A, LUG_W = [90, 210, 340], 5.0  # 后座外侧 3 个凸块：中心角、半角宽（右下那个从 330 挪到 340，给充电口让位）
-LUG_Z0, LUG_Z1, LUG_OUT = 11.0, 13.0, 54.3
+LUG_Z0, LUG_Z1, LUG_OUT = 10.0, 13.3, 54.3  # 凸块截面是菱形：根部 z 10–13.3，尖部 z 11–12.3，前后都是 45° 斜面（正面朝下打印没有悬空）
 TURN7 = 20.0                        # 从正面看顺时针拧 20° 锁住（背面看角度增加）
-GR_Z0, GR_Z1, GR_OUT = 10.7, 13.3, 54.7     # 前圈里的槽：前后各离凸块 0.3、槽底离凸块顶 0.4（2026-11-29：原来 0.05/0.2，FDM 打出来拧不动）
-BUMP_DA, BUMP_H = 6.0, 0.4          # 槽后壁上的小凸点：伸出 0.4，比凸块后面多压进 0.1，锁到位前“咔”地越过
+GR_Z0, GR_Z1, GR_OUT = 9.8, 13.4, 54.7      # 前圈里的槽：槽顶（朝墙那面，挂住凸块的受力面）做成 45° 斜面，和凸块后斜面平行、轴向留 0.4；槽底离凸块尖 0.4
+BUMP_DA, BUMP_H, BUMP_R = 5.8, 0.6, 1.0     # 防松凸筋：槽底上一条竖的圆弧筋，往里凸 0.6（比凸块尖多压 0.2，靠裙边弹一下越过去），在锁死位凸块边上 0.15°（约 0.15 mm）处
+PRE, PRE_A0, PRE_A1 = 0.6, -2.0, 2.0        # 拧到头收紧：槽顶在锁死端压低 PRE（凸块中心角 +PRE_A0 以内全压低，到 +PRE_A1 线性过渡到 0，是一段约 9° 的坡）。
+                                            # 前后松动量 0.5（内唇圈到后座 0.1 + 凸块到槽顶 0.4），PRE=0.6 即贴住后还有 0.1 过盈，靠 45° 斜面把裙边撑开一点吃掉。太紧就减小 PRE，还松就加大
 ANG_CLR = 0.8                       # 进口和横槽比凸块每边宽 0.8°（约 0.75 mm）
 # ---- 磁铁、底座 ----
 MAG_D, MAG_H, MAG_RR = 5.0, 2.0, 48.5
-MAG_A = [45, 135, 250, 355]; PADW = {45: 6, 135: 6, 250: 4.5, 355: 4.5}; PAD_IN, PAD_Z = 44.0, 10.0   # 290 那颗挪到 355：原来正挡在充电线去出线槽的路上。排线最深到 9.6
-HOLE7 = 3.2
+MAG_A = [45, 135, 238, 355]; PAD_Z = 7.0   # 磁铁柱从背腔底 CAV_Z=7 起实心长上来（免支撑），每颗 Ø9 圆台、壁厚 1.9 整圈兜住。
+                                    # 左下那颗 250 → 238（2026-11-29）：250 时座落在排线缺口上、孔壁缺 157°；238 在下舌和左 USB 插头之间，整圈都是实的。355 那颗由 290 挪来避开充电线
+HOLE7, MOUTH_R, MOUTH_D = 3.4, 2.9, 1.0     # 后座磁铁孔深 3.4 = 磁铁 2 + 底座磁铁凸出 1 + 0.4；孔口 1 mm 放大到 Ø5.8，让底座凸出的磁铁好插（FDM 小孔会缩）
+FE_CH = 0.4                         # 后座贴床那一圈外棱倒角：象脚不会胀进前圈裙边（间隙只有 0.3）
 PL_R, PL_T, PL_POCKET = 55.0, 3.0, 1.0
 # ---- 木框版：木圈代替前圈。木头里铣不了卡扣横槽，改成 6 对 Ø3×2 小磁铁，吸在后座前沿上 ----
 R_OW = 57.0                         # 木圈外径 114（比打印前圈大 2，裙边才有 3.3 厚，木头不易裂）
@@ -52,37 +56,52 @@ def sector(a, w, ri, ro):
     O = (0, 0); a0, a1 = a-w, a+w
     return [('L', pol(ri, a0), pol(ro, a0)), arc(pol(ro, a0), pol(ro, a1), O, ro), ('L', pol(ro, a1), pol(ri, a1)), arc(pol(ri, a1), pol(ri, a0), O, ri, False)]
 def slot_poly(w): return rect(-w, w, -70, -40)
-def bezel():
+def tighten(g, a, pre):   # 把横槽刀具的槽顶（45° 斜面）在锁死端压低 pre：只挪槽顶上的顶点，槽顶仍是不悬空的斜面
+    bm = bmesh.new(); bm.from_mesh(g.data); bmesh.ops.triangulate(bm, faces=bm.faces); zc = GR_Z1-(GR_OUT-SK_IN)-1e-4
+    for v in bm.verts:
+        if v.co.z > zc:
+            d = (math.degrees(math.atan2(v.co.y, v.co.x))-a+180) % 360-180
+            v.co.z -= pre*min(1., max(0., (PRE_A1-d)/(PRE_A1-PRE_A0)))
+    bm.to_mesh(g.data); bm.free(); g.data.update()
+def bezel(pre=None):   # pre=0：不带收紧（自检用它确认除了故意的过盈以外零干涉）
+    pre = PRE if pre is None else pre
     e = .5; f = prism(circle((0, 0), R_O), CHF, SK_END); boo(f, frus((0, 0), R_O-CHF, R_O, 0, CHF), 'UNION')
     boo(f, lathe([(R_OP+BEVW*(1+e/BEVD), -e), (R_OP, BEVD), (R_OP, LIPT+.1)]))
     boo(f, prism(circle((0, 0), SK_IN), LIPT, SK_END+e))
     w = prism(circle((0, 0), BZLIP+.9), LIPT, SEAT-.1); boo(w, prism(circle((0, 0), BZLIP), LIPT-e, SEAT)); boo(w, frus((0, 0), BZLIP, BZLIP+.5, SEAT-.5, SEAT+.1)); boo(f, w, 'UNION')   # 内唇：直壁套玻璃单边 0.3 + 后口 45° 导入斜角（玻璃落入自动对中）
     for a in LUG_A:
-        boo(f, prism(sector(a+TURN7/2, TURN7/2+LUG_W+ANG_CLR, SK_IN-.5, GR_OUT), GR_Z0, GR_Z1))      # 横槽
-        boo(f, prism(sector(a+TURN7, LUG_W+ANG_CLR, SK_IN-.5, GR_OUT), GR_Z0, SK_END+e))               # 进口
-        boo(f, prism(sector(a+LUG_W+1.0, .7, SK_IN+.05, GR_OUT+.2), GR_Z1-BUMP_H, GR_Z1+.3), 'UNION')   # 小凸点
+        w = LUG_W+ANG_CLR; g = prism(sector(a+(TURN7-2-w)/2, (TURN7-2+w)/2, SK_IN-.5, GR_OUT+.5), GR_Z0, SK_END)   # 横槽刀具从锁死端到进口里面为止（a-w … a+TURN7-2），远端落在进口那一刀里面，两刀的侧面不重合（也不落在 0° 接缝上）
+        boo(g, lathe([(GR_OUT, GR_Z0-1), (GR_OUT, GR_Z1-(GR_OUT-SK_IN)), (SK_IN-.5, GR_Z1+.5)]), 'INTERSECT')             # 横槽：槽顶 45° 斜面，不悬空
+        if pre > 0: tighten(g, a, pre)
+        boo(f, g)
+        boo(f, prism(sector(a+TURN7, LUG_W+ANG_CLR, SK_IN-.5, GR_OUT+.02), GR_Z0, SK_END+e))               # 进口
+        r = prism(circle(pol(GR_OUT+BUMP_R-BUMP_H, a+BUMP_DA), BUMP_R), GR_Z0-.3, GR_Z1-(GR_OUT-SK_IN)-.1); boo(r, prism(circle((0, 0), GR_OUT+.3), GR_Z0-1, GR_Z1+1), 'INTERSECT'); boo(f, r, 'UNION')   # 防松凸筋（竖筋，从槽前壁长上来，顶是平的，不悬空）
     boo(f, prism(slot_poly(SLW), SLZ, SK_END+e))
+    boo(f, prism(sector(-45, 8.5, SK_IN-1, R_O+1), 6.5, SK_END+e))   # -45° 直插口：裙边开窗（±8.5°≈16mm），直线缆直接插入直出，不用弯头绕底部；后座大敞口保留
     f.name = 'bezel'; return f
 def body(wood=False):   # wood=True：木框版用，去掉卡扣凸块，前沿开磁铁坑
     e = .5
     if wood: b = prism(circle((0, 0), B_R), LIPT, B_T); boo(b, prism(circle((0, 0), RIM_IN), LIPT-e, SEAT))   # 木框版：留围玻璃前沿（木圈不定位玻璃）
-    else: b = prism(circle((0, 0), B_R), SEAT, B_T)                                                           # 打印版：正面做平，玻璃凸出、定位交给前圈内唇；朝下打印无悬空、无支撑
+    else: b = prism(circle((0, 0), B_R), SEAT+FE_CH, B_T); boo(b, frus((0, 0), B_R-FE_CH, B_R, SEAT, SEAT+FE_CH), 'UNION')                                                           # 打印版：正面做平，玻璃凸出、定位交给前圈内唇；朝下打印无悬空、无支撑
     boo(b, prism(circle((0, 0), HOLE_R), SEAT-.2, B_T+e))
-    n = prism(rect(-NOTCH_X, NOTCH_X, -60, -10), SEAT-.2, B_T+e); boo(n, prism(circle((0, 0), NOTCH_R), SEAT-1, B_T+1), 'INTERSECT'); boo(b, n)
+    n = prism(rect(-NOTCH_X, NOTCH_X, -60, -10), SEAT-.2, B_T+e); boo(n, prism(circle((0, 0), NOTCH_R), SEAT-1, B_T+1), 'INTERSECT')
+    for a in MAG_A: boo(n, prism(circle(pol(MAG_RR, a), MAG_D/2+2.02), SEAT-2, B_T+2))   # 磁铁柱优先：缺口不许切到磁铁座
+    boo(b, n)
     cm, cn = cavity_parts(); cav = prism(cm+[cn], CAV_Z, B_T+e)
-    for a in MAG_A: boo(cav, prism(sector(a, PADW[a], PAD_IN, 52.0), PAD_Z, B_T+1))
+    for a in MAG_A: boo(cav, prism(circle(pol(MAG_RR, a), MAG_D/2+2.0), PAD_Z, B_T+1))   # 磁铁圆台：Ø9（壁厚 1.9 整圈兜住）
     boo(b, cav)
-    boo(b, prism(slot_poly(SLW), SLZ, B_T+e))
-    boo(b, prism(sector((OPEN_A0+OPEN_A1)/2, (OPEN_A1-OPEN_A0)/2, 36.0, 55.0), OPEN_Z, B_T+e))     # 充电口那段墙
-    for a in MAG_A: boo(b, prism(circle(pol(MAG_RR, a), MAG_D/2+.1), B_T-HOLE7, B_T+e))
+    boo(b, prism(sector((OPEN_A0+OPEN_A1)/2, (OPEN_A1-OPEN_A0)/2, 36.0, 55.0), OPEN_Z, B_T+e))     # 充电口大敞口（插头+线都从这出，不再单设出线槽）
+    for a in MAG_A: boo(b, prism(circle(pol(MAG_RR, a), MAG_D/2+.1), B_T-HOLE7, B_T+e)); boo(b, prism(circle(pol(MAG_RR, a), MOUTH_R), B_T-MOUTH_D, B_T+e))   # 磁铁孔 + 放大的孔口
     if wood:
         for a in FM_A: boo(b, prism(circle(pol(FM_R, a), FM_HOLE), LIPT-e, LIPT+FM_BD))
     else:
-        for a in LUG_A: boo(b, prism(sector(a, LUG_W, B_R-.3, LUG_OUT), LUG_Z0, LUG_Z1), 'UNION')
+        h = LUG_OUT-B_R
+        for a in LUG_A:   # 菱形凸块：扇形块 ∩ 旋转体（前后 45° 斜面）
+            g = prism(sector(a, LUG_W, B_R-.3, LUG_OUT+.5), LUG_Z0-1, LUG_Z1+1); boo(g, lathe([(B_R-.3, LUG_Z0-.3), (LUG_OUT, LUG_Z0+h), (LUG_OUT, LUG_Z1-h), (B_R-.3, LUG_Z1+.3)]), 'INTERSECT'); boo(b, g, 'UNION')
     b.name = 'body'; return b
 def base():
     p = prism(circle((0, 0), PL_R), 0, PL_T)
-    for a in MAG_A: boo(p, prism(circle(pol(MAG_RR, a), MAG_D/2+.07), -.5, PL_POCKET))
+    for a in MAG_A: boo(p, prism(circle(pol(MAG_RR, a), MAG_D/2+.1), -.5, PL_POCKET))
     boo(p, prism(rect(-3.5, 3.5, -60, -47), -.5, PL_T+.5))
     boo(p, prism(sector(-45, BREC_W, 34.0, 54.0), -.5, BREC_D))
     boo(p, prism(polyg([(-2.5, 56), (0, 52.5), (2.5, 56)]), -.5, PL_T+.5))
@@ -104,9 +123,16 @@ def magnets(zp):
             [setm(prism(circle(pol(MAG_RR, a), MAG_D/2), zp-1, zp+1), m) for a in MAG_A])
 def manifold(o):
     bm = bmesh.new(); bm.from_mesh(o.data); bad = sum(not x.is_manifold for x in bm.edges); bm.free(); return bad
-def ov(A, B):
+def ov(A, B):   # 两件的干涉体积。EXACT 在面贴面、近乎相切的位置偶尔给出破面结果（体积是乱的），这时换 MANIFOLD 求解器重算
     def cp(o): n = o.copy(); n.data = o.data.copy(); bpy.context.collection.objects.link(n); bpy.context.view_layer.update(); return n
-    a, b = cp(A), cp(B); boo(a, b, 'INTERSECT'); v = abs(vol(a)) if len(a.data.polygons) else 0; bpy.data.objects.remove(a); return v
+    def run(solver):
+        a, b = cp(A), cp(B); md = a.modifiers.new('b', 'BOOLEAN'); md.object = b; md.operation = 'INTERSECT'; md.solver = solver
+        bpy.context.view_layer.objects.active = a; bpy.ops.object.modifier_apply(modifier='b'); bpy.data.objects.remove(b)
+        bpy.context.view_layer.update(); has = len(a.data.polygons) > 0 and min(a.dimensions) > 1e-3   # 两件只是面贴面时交集是一张没有厚度的膜，不算干涉
+        r = (abs(vol(a)) if has else 0, manifold(a) if has else 0); bpy.data.objects.remove(a); return r
+    v, bad = run('EXACT')
+    if bad: v, bad = run('MANIFOLD')
+    return v
 
 render.GLASS_Z = GZ
 PZ = GZ+5.71+1.6                    # 插头中心 z（插口决定）
@@ -141,11 +167,12 @@ if __name__ == '__main__':
             if n == '座磁铁' and k == '底座': continue
             v = ov(o, q)
             if v > .01: rep.append((n, k, round(v, 3))); worst = max(worst, v)
-    v = ov(bd, bz); rep.append(('后座', '前圈', round(v, 3))) if v > .01 else None; worst = max(worst, v)
+    bz0 = bezel(0); bpy.context.view_layer.update(); v = ov(bd, bz0); bpy.data.objects.remove(bz0); rep.append(('后座', '前圈', round(v, 3))) if v > .01 else None; worst = max(worst, v)   # 不带收紧的前圈必须零干涉
     v = ov(bd, bs); rep.append(('后座', '底座', round(v, 3))) if v > .01 else None; worst = max(worst, v)
     print('OVERLAPS', rep); print('FIT worst', round(worst, 4))
+    pv = round(ov(bd, bz), 3); bz.location.z = .09; bpy.context.view_layer.update(); print('PRELOAD 锁死位故意的过盈体积：名义位置', pv, ' 前圈贴住后座时', round(ov(bd, bz), 3), ' PRE', PRE); bz.location.z = 0; bpy.context.view_layer.update()
     print('glass_front', GZ, 'lip_gap', GAP, 'seat', round(SEAT, 2), 'plug_front', round(GZ+5.71+1.6-3.25, 2), 'plug_back', round(GZ+5.71+1.6+3.25, 2), 'pcb_back', round(GZ+5.71, 2), 'fpc_back', round(GZ+6.2, 2))
-    for t in range(-int(TURN7), 1, 2):    # 前圈从进口位置（-20°）拧到锁住（0°）
+    for t in range(-int(TURN7), 1, 2):    # 前圈从进口位置（-20°）拧到锁住（0°）：中段是压防松筋，最后几度是收紧坡，0° 剩下的就是 PRELOAD
         bz.rotation_euler = (0, 0, math.radians(t)); bpy.context.view_layer.update(); print('TWIST', t, round(ov(bd, bz), 4))
     for dz in (-3, -2, -1):   # 前圈往后套的过程：对准进口时应为 0，没对准应被凸块挡住
         for t in (-TURN7, 0):
