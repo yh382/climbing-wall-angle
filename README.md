@@ -6,6 +6,10 @@
 
 在可调角度的攀岩训练墙（K 板、T 板、spray wall）背面各贴一个小传感器盒，量墙的倾角，无线传到墙外的圆形小屏上。调墙的时候屏幕亮起显示实时角度；平时显示一个安静的时钟，或者 iPhone 正在放的歌。**只显示，不控制墙。**
 
+**成品实拍**——屏上显示两面墙的实时角度（K 板 15°、T 板 24°）：
+
+![成品角度显示](docs/images/build-angle.jpg)
+
 ![角度画面的四种风格](docs/images/angle-styles.png)
 
 | 两面墙一起调（屏 1：K、T） | 放歌时（不用装 App） |
@@ -16,7 +20,7 @@
 |---|---|
 | ![设置页](docs/images/settings.png) | ![闲时](docs/images/idle-clock.png) |
 
-> 上面都是电脑上用同一份画图代码出的效果图（`bringup/design/`），和屏上一模一样。
+> 上面第一张是成品实拍；其余是电脑上用同一份画图代码出的效果图（`bringup/design/`），和屏上一模一样。
 
 ## 它能做什么
 
@@ -61,6 +65,10 @@ spray wall 传感器盒 ─────────── 同上 ─────
 ## 外壳（3D 打印）
 
 ![V7 打印版](docs/images/enclosure-v7.png)
+
+| 装好的正面 | 背面：屏贴在后座上，板子在背腔里 |
+|---|---|
+| ![正面](docs/images/build-front.jpg) | ![背面](docs/images/build-back.jpg) |
 
 | 文件夹 | 是什么 |
 |---|---|
